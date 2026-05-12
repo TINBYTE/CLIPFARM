@@ -1,0 +1,267 @@
+[2026-05-08 00:09:25,208] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[461ca311-d5b1-44af-b5a5-cb5f7ff75bae] succeeded in 17.473715300002368s: {'status': 'cancelled'}
+[2026-05-08 00:10:10,559] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[a04ef86c-6916-4c7b-8141-920e3b8814ec] succeeded in 17.119917999996687s: {'status': 'cancelled'}
+[2026-05-08 00:11:41,846] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[dff9df8c-2e7d-410f-8e87-9a13b80a6ec5] succeeded in 13.370533299996168s: {'status': 'cancelled'}
+[2026-05-08 00:12:47,541] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=Rz4nGDaF6Fk: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-08 00:14:00,465] INFO celery.app.trace: Task apps.videos.tasks.download_video_or_playlist_task[404cf1cf-1f13-47d1-b2a6-43eff3a73057] succeeded in 82.11345069999516s: {'status': 'downloaded', 'video_count': 1, 'is_playlist': False}
+[2026-05-08 00:15:07,761] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download started for video b7628209-4c90-4382-b55e-85d97c70fabd
+[2026-05-08 00:15:14,688] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=Rz4nGDaF6Fk: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-08 00:15:18,099] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download finished for video b7628209-4c90-4382-b55e-85d97c70fabd (Rz4nGDaF6Fk)
+[2026-05-08 00:15:18,222] INFO celery.app.trace: Task apps.videos.tasks.download_video_task[b0f50d94-98b5-442d-b32b-b986c7849afd] succeeded in 10.463587499994901s: {'status': 'downloaded', 'video_id': 'Rz4nGDaF6Fk'}
+[2026-05-08 00:15:18,265] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video b7628209-4c90-4382-b55e-85d97c70fabd (model=small)
+[2026-05-08 00:23:03,628] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription finished for video b7628209-4c90-4382-b55e-85d97c70fabd (76 segments)
+[2026-05-08 00:23:03,716] INFO celery.app.trace: Task apps.videos.tasks.transcribe_video_task[64bb00e5-cabb-4cf9-8023-25f97d9e4266] succeeded in 465.47217359999195s: {'status': 'transcribed', 'segments': 76}
+[2026-05-08 00:23:03,763] INFO apps.videos.tasks: [Pipeline] Step 3/5 — Analysis started for video b7628209-4c90-4382-b55e-85d97c70fabd
+[2026-05-08 00:23:10,336] INFO apps.videos.tasks: [Pipeline] Step 3/5 — Analysis finished for video b7628209-4c90-4382-b55e-85d97c70fabd (5 moments)
+[2026-05-08 00:23:10,353] INFO celery.app.trace: Task apps.videos.tasks.analyze_moments_task[c6a7d9eb-e958-41aa-8959-d37067500e08] succeeded in 6.61037499998929s: {'status': 'analyzed', 'moments': 5}
+[2026-05-08 00:23:10,399] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut started for video b7628209-4c90-4382-b55e-85d97c70fabd (target 30s)
+[2026-05-08 00:23:10,486] INFO apps.videos.tasks: Cutting clip for moment 18: start=0.00s duration=30.00s
+[2026-05-08 00:28:17,703] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut finished for video b7628209-4c90-4382-b55e-85d97c70fabd (1 clips)
+[2026-05-08 00:28:17,706] INFO celery.app.trace: Task apps.videos.tasks.cut_clips_task[32c80b32-1a76-4616-8504-b17dd0c6c965] succeeded in 307.3280001999956s: {'status': 'clips_created', 'count': 1}
+[2026-05-08 00:28:29,585] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 13 (mode=blur, speed=1.5)
+[2026-05-08 00:29:53,294] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 13 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\Rz4nGDaF6Fk\rendered_13.mp4
+[2026-05-08 00:29:53,296] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[fb61cdac-7387-404a-ac51-ae4b0ece58d8] succeeded in 83.74013479999849s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\Rz4nGDaF6Fk\rendered_13.mp4'}
+[2026-05-08 00:29:53,349] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[d3b985ad-368e-4290-9db7-bf0c2eecd932] succeeded in 0.031097000013687648s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-08 00:29:53,383] INFO celery.app.trace: Task apps.videos.tasks.schedule_render_and_metadata[8dd9d235-534c-496c-88b2-f0d5ab4b42a9] succeeded in 95.6536383000057s: {'status': 'completed', 'clips': 1, 'mode': 'inline'}
+[2026-05-08 00:29:53,433] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[e8f16671-3dd0-4fc6-bfa9-a87d2a00a9ae] succeeded in 901.9449953000003s: {'status': 'completed', 'mode': 'inline'}
+[2026-05-08 00:36:18,325] INFO apps.videos: TEST LOG
+[2026-05-08 00:38:33,785] WARNING apps.videos.tasks: Could not import MODULE3 vertical_editor: cannot import name 'AUDIO_CODEC' from 'config' (C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\config\__init__.py)
+[2026-05-08 00:39:34,629] WARNING apps.videos.tasks: Could not import MODULE3 vertical_editor: cannot import name 'AUDIO_CODEC' from 'config' (C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\config\__init__.py)
+[2026-05-08 00:39:39,695] WARNING apps.videos.tasks: Could not import MODULE3 vertical_editor: cannot import name 'AUDIO_CODEC' from 'config' (C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\config\__init__.py)
+[2026-05-08 00:43:09,712] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 00:43:17,441] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 00:45:18,132] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 00:45:22,894] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 00:48:15,772] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 00:48:54,137] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut started for video b7628209-4c90-4382-b55e-85d97c70fabd (target 30s)
+[2026-05-08 00:48:54,200] INFO apps.videos.tasks: Cutting clip for moment 18: start=0.00s duration=30.00s
+[2026-05-08 00:53:18,628] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut finished for video b7628209-4c90-4382-b55e-85d97c70fabd (1 clips)
+[2026-05-08 00:53:18,774] INFO celery.app.trace: Task apps.videos.tasks.cut_clips_task[ca45b937-a2b0-4d71-8d0e-b6f36638b30d] succeeded in 264.65249870000116s: {'status': 'clips_created', 'count': 1}
+[2026-05-08 00:53:18,838] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 13 (mode=blur, speed=1.0)
+[2026-05-08 00:53:18,920] ERROR apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render failed for clip 13: Command '['ffmpeg', '-y', '-i', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4', '-filter_complex', '[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[v0];[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bg];[bg][v0]overlay=(W-w)/2:(H-h)/2[vout];[0:a]atempo=1.00000[a0];[a0]anull[aout]', '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4']' returned non-zero exit status 4294967274.
+[2026-05-08 00:53:18,938] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[c9136d25-0ab5-4490-a6bc-be24159ef43a] retry: Retry in 60s: CalledProcessError(4294967274, ['ffmpeg', '-y', '-i', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4', '-filter_complex', '[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[v0];[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bg];[bg][v0]overlay=(W-w)/2:(H-h)/2[vout];[0:a]atempo=1.00000[a0];[a0]anull[aout]', '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4'])
+[2026-05-08 00:53:18,959] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 13 (mode=blur, speed=1.0)
+[2026-05-08 00:53:19,033] ERROR apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render failed for clip 13: Command '['ffmpeg', '-y', '-i', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4', '-filter_complex', '[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[v0];[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bg];[bg][v0]overlay=(W-w)/2:(H-h)/2[vout];[0:a]atempo=1.00000[a0];[a0]anull[aout]', '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4']' returned non-zero exit status 4294967274.
+[2026-05-08 00:53:19,046] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[c9136d25-0ab5-4490-a6bc-be24159ef43a] retry: Retry in 60s: CalledProcessError(4294967274, ['ffmpeg', '-y', '-i', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4', '-filter_complex', '[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[v0];[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bg];[bg][v0]overlay=(W-w)/2:(H-h)/2[vout];[0:a]atempo=1.00000[a0];[a0]anull[aout]', '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4'])
+[2026-05-08 00:53:19,072] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 13 (mode=blur, speed=1.0)
+[2026-05-08 00:53:19,146] ERROR apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render failed for clip 13: Command '['ffmpeg', '-y', '-i', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4', '-filter_complex', '[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[v0];[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bg];[bg][v0]overlay=(W-w)/2:(H-h)/2[vout];[0:a]atempo=1.00000[a0];[a0]anull[aout]', '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4']' returned non-zero exit status 4294967274.
+[2026-05-08 00:53:19,157] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[c9136d25-0ab5-4490-a6bc-be24159ef43a] retry: Retry in 60s: CalledProcessError(4294967274, ['ffmpeg', '-y', '-i', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4', '-filter_complex', '[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[v0];[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bg];[bg][v0]overlay=(W-w)/2:(H-h)/2[vout];[0:a]atempo=1.00000[a0];[a0]anull[aout]', '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4'])
+[2026-05-08 00:53:19,175] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 13 (mode=blur, speed=1.0)
+[2026-05-08 00:53:19,247] ERROR apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render failed for clip 13: Command '['ffmpeg', '-y', '-i', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4', '-filter_complex', '[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[v0];[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bg];[bg][v0]overlay=(W-w)/2:(H-h)/2[vout];[0:a]atempo=1.00000[a0];[a0]anull[aout]', '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4']' returned non-zero exit status 4294967274.
+[2026-05-08 00:53:19,266] ERROR celery.app.trace: Task apps.videos.tasks.render_vertical_task[c9136d25-0ab5-4490-a6bc-be24159ef43a] raised unexpected: CalledProcessError(4294967274, ['ffmpeg', '-y', '-i', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4', '-filter_complex', '[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[v0];[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bg];[bg][v0]overlay=(W-w)/2:(H-h)/2[vout];[0:a]atempo=1.00000[a0];[a0]anull[aout]', '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4'])
+Traceback (most recent call last):
+  File "C:\Users\rsica\AppData\Local\Programs\Python\Python313\Lib\site-packages\celery\app\trace.py", line 585, in trace_task
+    R = retval = fun(*args, **kwargs)
+                 ~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\apps\videos\tasks.py", line 793, in render_vertical_task
+    raise self.retry(exc=e, countdown=60, max_retries=3)
+          ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\rsica\AppData\Local\Programs\Python\Python313\Lib\site-packages\celery\app\task.py", line 769, in retry
+    raise_with_context(exc)
+    ~~~~~~~~~~~~~~~~~~^^^^^
+  File "C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\apps\videos\tasks.py", line 708, in render_vertical_task
+    render_vertical_clip(
+    ~~~~~~~~~~~~~~~~~~~~^
+        input_video=src,
+        ^^^^^^^^^^^^^^^^
+    ...<4 lines>...
+        music_volume=float(music_volume),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3\vertical_editor.py", line 123, in render_vertical_clip
+    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\rsica\AppData\Local\Programs\Python\Python313\Lib\subprocess.py", line 577, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['ffmpeg', '-y', '-i', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4', '-filter_complex', '[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[v0];[0:v]fps=30,setpts=PTS/1.00000,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bg];[bg][v0]overlay=(W-w)/2:(H-h)/2[vout];[0:a]atempo=1.00000[a0];[a0]anull[aout]', '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-c:a', 'aac', '-movflags', '+faststart', 'C:\\Users\\rsica\\Documents\\GitHub\\CLIPFARM\\backend\\media\\videos\\rendered\\Rz4nGDaF6Fk\\rendered_13.mp4']' returned non-zero exit status 4294967274.
+[2026-05-08 00:53:19,304] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[2f3c4ba4-4a65-45da-92f8-27ed17096c87] succeeded in 0.03227240001433529s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-08 00:53:19,324] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 14 (mode=blur, speed=1.0)
+[2026-05-08 00:54:30,059] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 14 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\Rz4nGDaF6Fk\rendered_14.mp4
+[2026-05-08 00:54:30,060] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[f58a3bb7-4a51-40a8-a11e-84940e6d6c0e] succeeded in 70.75549409999803s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\Rz4nGDaF6Fk\rendered_14.mp4'}
+[2026-05-08 00:54:30,098] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[2a596aba-db0f-4ce1-8879-68830a43e72a] succeeded in 0.0360004999965895s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-08 00:58:53,289] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 00:59:10,181] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 01:00:36,112] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[646d2594-879a-4a3a-988e-3d7efa7a3bb1] succeeded in 18.68558689999918s: {'status': 'cancelled'}
+[2026-05-08 01:01:26,667] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=Rz4nGDaF6Fk: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-08 01:02:05,584] INFO celery.app.trace: Task apps.videos.tasks.download_video_or_playlist_task[452d0e04-a598-4e5f-9caa-196ef1d4bcb6] succeeded in 44.64043139999558s: {'status': 'downloaded', 'video_count': 1, 'is_playlist': False}
+[2026-05-08 01:03:21,401] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download started for video f08d1a7a-6ba8-4bae-9b86-b2089d436540
+[2026-05-08 01:03:26,320] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=Rz4nGDaF6Fk: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-08 01:03:28,630] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download finished for video f08d1a7a-6ba8-4bae-9b86-b2089d436540 (Rz4nGDaF6Fk)
+[2026-05-08 01:03:28,744] INFO celery.app.trace: Task apps.videos.tasks.download_video_task[c78a0aca-d472-4637-9c08-bfd2f38dec54] succeeded in 7.34518570000364s: {'status': 'downloaded', 'video_id': 'Rz4nGDaF6Fk'}
+[2026-05-08 01:03:28,777] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video f08d1a7a-6ba8-4bae-9b86-b2089d436540 (model=tiny)
+[2026-05-08 01:05:14,521] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription finished for video f08d1a7a-6ba8-4bae-9b86-b2089d436540 (98 segments)
+[2026-05-08 01:05:14,555] INFO celery.app.trace: Task apps.videos.tasks.transcribe_video_task[34e0033d-c30e-4a0c-9ff6-e8885261f6bf] succeeded in 105.79333929999848s: {'status': 'transcribed', 'segments': 98}
+[2026-05-08 01:05:14,595] INFO apps.videos.tasks: [Pipeline] Step 3/5 — Analysis started for video f08d1a7a-6ba8-4bae-9b86-b2089d436540
+[2026-05-08 01:05:19,298] INFO apps.videos.tasks: [Pipeline] Step 3/5 — Analysis finished for video f08d1a7a-6ba8-4bae-9b86-b2089d436540 (5 moments)
+[2026-05-08 01:05:19,305] INFO celery.app.trace: Task apps.videos.tasks.analyze_moments_task[cddd91bb-ea3a-47dd-902f-e23584e6057c] succeeded in 4.728216999996221s: {'status': 'analyzed', 'moments': 5}
+[2026-05-08 01:05:19,333] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut started for video f08d1a7a-6ba8-4bae-9b86-b2089d436540 (target 30s)
+[2026-05-08 01:05:19,394] INFO apps.videos.tasks: Cutting clip for moment 23: start=0.00s duration=30.00s
+[2026-05-08 01:08:11,113] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut finished for video f08d1a7a-6ba8-4bae-9b86-b2089d436540 (1 clips)
+[2026-05-08 01:08:11,114] INFO celery.app.trace: Task apps.videos.tasks.cut_clips_task[8c4205d4-42b4-4ebf-96c5-e1d120e19774] succeeded in 171.79237770001055s: {'status': 'clips_created', 'count': 1}
+[2026-05-08 01:08:23,801] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 15 (mode=blur, speed=1.5)
+[2026-05-08 01:09:07,648] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 15 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\Rz4nGDaF6Fk\rendered_15.mp4
+[2026-05-08 01:09:07,650] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[ef547dc4-4bec-46ce-9818-30d0c967869c] succeeded in 43.86515269998927s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\Rz4nGDaF6Fk\rendered_15.mp4'}
+[2026-05-08 01:09:07,698] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[7ae20ac8-8510-4861-8076-084492079668] succeeded in 0.028158999994047917s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-08 01:09:07,732] INFO celery.app.trace: Task apps.videos.tasks.schedule_render_and_metadata[4eeabcde-4299-4a0d-b9a0-ff58f0c1d2ac] succeeded in 56.600752700003795s: {'status': 'completed', 'clips': 1, 'mode': 'inline'}
+[2026-05-08 01:09:07,761] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[479717a4-d2f4-4b09-b6a2-4a8faf0a3a1d] succeeded in 362.43068550000316s: {'status': 'completed', 'mode': 'inline'}
+[2026-05-08 01:21:31,146] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 01:21:52,432] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 01:22:03,147] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 01:22:09,509] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 01:47:46,123] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 20:51:25,893] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-08 21:10:18,937] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=3e_N-lCVctE: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-08 21:13:34,158] INFO celery.app.trace: Task apps.videos.tasks.download_video_or_playlist_task[687a7c0c-0cf1-4cff-9242-e8d9a9268c84] succeeded in 212.43518719999975s: {'status': 'downloaded', 'video_count': 1, 'is_playlist': False}
+[2026-05-08 21:16:23,009] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download started for video 397e6432-e42e-47f8-85dd-874ffc21913e
+[2026-05-08 21:16:29,712] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=3e_N-lCVctE: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-08 21:16:33,406] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download finished for video 397e6432-e42e-47f8-85dd-874ffc21913e (3e_N-lCVctE)
+[2026-05-08 21:16:33,569] INFO celery.app.trace: Task apps.videos.tasks.download_video_task[2d017f7f-56bd-4e8e-b997-e1cd9a555585] succeeded in 10.562192200000027s: {'status': 'downloaded', 'video_id': '3e_N-lCVctE'}
+[2026-05-08 21:16:33,609] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video 397e6432-e42e-47f8-85dd-874ffc21913e (model=small)
+[2026-05-10 16:45:31,481] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 16:45:55,804] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 16:46:08,539] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 16:46:22,156] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 16:47:53,873] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=qlw8GQkFrLU: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-10 16:48:15,551] INFO celery.app.trace: Task apps.videos.tasks.download_video_or_playlist_task[3cd5373b-940d-4f10-94f6-a5e438cc92ef] succeeded in 33.872428300004685s: {'status': 'downloaded', 'video_count': 1, 'is_playlist': False}
+[2026-05-10 16:49:19,453] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download started for video 3629cb83-4bc0-48cf-965a-f873ce0e789d
+[2026-05-10 16:49:27,264] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=qlw8GQkFrLU: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-10 16:49:31,158] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download finished for video 3629cb83-4bc0-48cf-965a-f873ce0e789d (qlw8GQkFrLU)
+[2026-05-10 16:49:31,351] INFO celery.app.trace: Task apps.videos.tasks.download_video_task[be1d63b4-cb93-472d-9741-a2a59bc01a53] succeeded in 11.899922600015998s: {'status': 'downloaded', 'video_id': 'qlw8GQkFrLU'}
+[2026-05-10 16:49:31,403] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video 3629cb83-4bc0-48cf-965a-f873ce0e789d (model=small)
+[2026-05-10 16:56:35,617] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 16:56:48,409] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 16:58:34,469] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[86e00e17-6485-4e00-8be9-23e0439d8e13] succeeded in 14.381603300018469s: {'status': 'cancelled'}
+[2026-05-10 16:59:17,974] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[cf9554bd-702c-42d4-af74-3147733f31b9] succeeded in 12.220143799990183s: {'status': 'cancelled'}
+[2026-05-10 17:00:03,039] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[87bab00f-ebf7-4105-90ec-acfddbb1b327] succeeded in 13.607724200002849s: {'status': 'cancelled'}
+[2026-05-10 17:00:43,055] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=qlw8GQkFrLU: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-10 17:00:57,101] INFO celery.app.trace: Task apps.videos.tasks.download_video_or_playlist_task[bb01baaf-0da5-46ca-924b-59ac42a7399c] succeeded in 21.206095200002892s: {'status': 'downloaded', 'video_count': 1, 'is_playlist': False}
+[2026-05-10 17:01:35,321] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download started for video a50a1128-80f4-41d4-8433-a1ecd7603af1
+[2026-05-10 17:01:44,090] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=qlw8GQkFrLU: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-10 17:01:47,195] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download finished for video a50a1128-80f4-41d4-8433-a1ecd7603af1 (qlw8GQkFrLU)
+[2026-05-10 17:01:47,307] INFO celery.app.trace: Task apps.videos.tasks.download_video_task[94213487-16f2-4340-8402-36c5e470111e] succeeded in 11.987405799998669s: {'status': 'downloaded', 'video_id': 'qlw8GQkFrLU'}
+[2026-05-10 17:01:47,345] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video a50a1128-80f4-41d4-8433-a1ecd7603af1 (model=small)
+[2026-05-10 17:01:47,401] INFO apps.videos.tasks: Transcription config: model=small device=cpu beam_size=5 compute_type=int8
+[2026-05-10 17:01:52,394] INFO apps.videos.tasks: WhisperModel loaded in 4.99s
+[2026-05-10 17:08:38,869] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 17:08:54,056] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download started for video ea93f9e5-9821-446d-acf9-ead12841eca7
+[2026-05-10 17:09:01,636] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=qlw8GQkFrLU: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-10 17:09:04,254] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download finished for video ea93f9e5-9821-446d-acf9-ead12841eca7 (qlw8GQkFrLU)
+[2026-05-10 17:09:04,385] INFO celery.app.trace: Task apps.videos.tasks.download_video_task[ca2f6f75-2d1d-47f6-8af3-d195cd24d701] succeeded in 10.332593700004509s: {'status': 'downloaded', 'video_id': 'qlw8GQkFrLU'}
+[2026-05-10 17:09:04,422] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video ea93f9e5-9821-446d-acf9-ead12841eca7 (model=tiny)
+[2026-05-10 17:09:04,484] INFO apps.videos.tasks: Transcription config: model=tiny device=cpu beam_size=1 compute_type=int8
+[2026-05-10 17:09:08,054] INFO apps.videos.tasks: WhisperModel loaded in 3.57s
+[2026-05-10 17:12:21,678] ERROR apps.videos.tasks: [Pipeline] Step 2/5 — Transcription failed for video a50a1128-80f4-41d4-8433-a1ecd7603af1: Video matching query does not exist.
+[2026-05-10 17:12:21,891] INFO celery.app.trace: Task apps.videos.tasks.transcribe_video_task[8a653916-69e8-4552-8343-d94acac1cec6] retry: Retry in 60s: DoesNotExist('Video matching query does not exist.')
+[2026-05-10 17:12:21,999] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video a50a1128-80f4-41d4-8433-a1ecd7603af1 (model=small)
+[2026-05-10 17:12:22,086] INFO celery.app.trace: Task apps.videos.tasks.transcribe_video_task[8a653916-69e8-4552-8343-d94acac1cec6] succeeded in 0.10670679999748245s: {'error': 'no media file found'}
+[2026-05-10 17:12:22,089] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[2c2b1e9b-38ce-4764-ae59-acfcb9e015d1] succeeded in 663.9552358000074s: {'error': 'no media file found'}
+[2026-05-10 17:18:05,394] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=qlw8GQkFrLU: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-10 17:18:18,926] INFO celery.app.trace: Task apps.videos.tasks.download_video_or_playlist_task[c8c9673e-8b09-43cf-abb4-a636f39c1c56] succeeded in 21.940912999998545s: {'status': 'downloaded', 'video_count': 1, 'is_playlist': False}
+[2026-05-10 17:19:13,383] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download started for video 873100a7-6718-4f74-82af-10ad23c2bace
+[2026-05-10 17:19:19,105] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=qlw8GQkFrLU: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-10 17:19:21,801] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download finished for video 873100a7-6718-4f74-82af-10ad23c2bace (qlw8GQkFrLU)
+[2026-05-10 17:19:21,924] INFO celery.app.trace: Task apps.videos.tasks.download_video_task[f344b778-dec9-4804-8e83-2677771c367e] succeeded in 8.543264000007184s: {'status': 'downloaded', 'video_id': 'qlw8GQkFrLU'}
+[2026-05-10 17:19:21,957] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video 873100a7-6718-4f74-82af-10ad23c2bace (model=small)
+[2026-05-10 17:19:22,110] INFO apps.videos.tasks: Transcription config: model=small device=cpu beam_size=5 compute_type=int8
+[2026-05-10 17:19:24,653] INFO apps.videos.tasks: WhisperModel loaded in 2.54s
+[2026-05-10 17:21:37,470] ERROR apps.videos.tasks: [Pipeline] Step 2/5 — Transcription failed for video 873100a7-6718-4f74-82af-10ad23c2bace: Video matching query does not exist.
+[2026-05-10 17:21:37,536] INFO celery.app.trace: Task apps.videos.tasks.transcribe_video_task[4346eb90-e610-4b8a-95cc-f8dfd73cae61] retry: Retry in 60s: DoesNotExist('Video matching query does not exist.')
+[2026-05-10 17:21:37,608] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video 873100a7-6718-4f74-82af-10ad23c2bace (model=small)
+[2026-05-10 17:21:37,668] INFO celery.app.trace: Task apps.videos.tasks.transcribe_video_task[4346eb90-e610-4b8a-95cc-f8dfd73cae61] succeeded in 0.07393720000982285s: {'error': 'no media file found'}
+[2026-05-10 17:21:37,668] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[a3312210-e4f7-4197-aed5-dd73f4b2825f] succeeded in 162.60093700001016s: {'error': 'no media file found'}
+[2026-05-10 17:22:02,569] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 17:22:09,146] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 17:24:41,077] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 17:25:46,826] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download started for video 873100a7-6718-4f74-82af-10ad23c2bace
+[2026-05-10 17:25:52,718] WARNING apps.videos.tasks: Download with subtitles failed for https://www.youtube.com/watch?v=qlw8GQkFrLU: [0;31mERROR:[0m Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+[2026-05-10 17:26:04,548] INFO apps.videos.tasks: [Pipeline] Step 1/5 — Download finished for video 873100a7-6718-4f74-82af-10ad23c2bace (qlw8GQkFrLU)
+[2026-05-10 17:26:04,684] INFO celery.app.trace: Task apps.videos.tasks.download_video_task[79c33a03-b441-46a8-8ca1-7858ced43f93] succeeded in 17.874641400005203s: {'status': 'downloaded', 'video_id': 'qlw8GQkFrLU'}
+[2026-05-10 17:26:04,713] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription started for video 873100a7-6718-4f74-82af-10ad23c2bace (model=small)
+[2026-05-10 17:26:04,761] INFO apps.videos.tasks: Transcription config: model=small device=cpu beam_size=1 compute_type=int8
+[2026-05-10 17:26:09,388] INFO apps.videos.tasks: WhisperModel (small) loaded in 4.63s on cpu
+[2026-05-10 17:39:47,400] INFO apps.videos.tasks: [Pipeline] Step 2/5 — Transcription finished for video 873100a7-6718-4f74-82af-10ad23c2bace (412 segments)
+[2026-05-10 17:39:47,478] INFO celery.app.trace: Task apps.videos.tasks.transcribe_video_task[b5c32b7c-9043-4a09-8523-7de87dafa59d] succeeded in 822.7775997999997s: {'status': 'transcribed', 'segments': 412}
+[2026-05-10 17:39:47,515] INFO apps.videos.tasks: [Pipeline] Step 3/5 — Analysis started for video 873100a7-6718-4f74-82af-10ad23c2bace
+[2026-05-10 17:40:06,924] INFO apps.videos.tasks: [Pipeline] Step 3/5 — Analysis finished for video 873100a7-6718-4f74-82af-10ad23c2bace (5 moments)
+[2026-05-10 17:40:06,932] INFO celery.app.trace: Task apps.videos.tasks.analyze_moments_task[dc3b9d99-e8f2-4189-84d8-bbe16ae56407] succeeded in 19.438046800001757s: {'status': 'analyzed', 'moments': 5}
+[2026-05-10 17:40:06,962] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut started for video 873100a7-6718-4f74-82af-10ad23c2bace (target 30s final, cut 30.0s at speed 1.0)
+[2026-05-10 17:40:07,043] INFO apps.videos.tasks: Cutting clip for moment 28: start=0.00s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-10 17:40:36,291] INFO apps.videos.tasks: Cutting clip for moment 29: start=27.30s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-10 17:41:07,334] INFO apps.videos.tasks: Cutting clip for moment 30: start=56.80s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-10 17:41:26,674] INFO apps.videos.tasks: Cutting clip for moment 31: start=558.00s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-10 17:41:59,272] INFO apps.videos.tasks: Cutting clip for moment 32: start=624.15s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-10 17:42:19,944] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut finished for video 873100a7-6718-4f74-82af-10ad23c2bace (5 clips, raw duration 30.00s, speed 1.0)
+[2026-05-10 17:42:19,946] INFO celery.app.trace: Task apps.videos.tasks.cut_clips_task[cd9f5d2c-c092-447a-8fd1-a0dae53f57a1] succeeded in 132.99901540001156s: {'status': 'clips_created', 'count': 5}
+[2026-05-10 17:42:36,982] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 16 (mode=blur, speed=1)
+[2026-05-10 17:43:28,968] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 16 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_16.mp4
+[2026-05-10 17:43:28,971] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[762a017f-133c-462e-b372-7f7a5889efdf] succeeded in 52.01829080001335s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_16.mp4'}
+[2026-05-10 17:43:29,032] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[52fcc82f-2ddb-4fad-9b12-40c32027540b] succeeded in 0.03337709998595528s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-10 17:43:29,076] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 17 (mode=blur, speed=1)
+[2026-05-10 17:44:20,056] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 17 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_17.mp4
+[2026-05-10 17:44:20,058] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[eb85bec2-d39d-4d5d-84b3-bc7f49672f8a] succeeded in 51.006248899997445s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_17.mp4'}
+[2026-05-10 17:44:20,134] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[5bf7a194-6ea0-4abf-add4-e2f6890e1512] succeeded in 0.04400799999712035s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-10 17:44:20,186] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 18 (mode=blur, speed=1)
+[2026-05-10 17:45:05,585] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 18 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_18.mp4
+[2026-05-10 17:45:05,587] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[c644cb31-db4d-45f6-b6e0-100933c19dc3] succeeded in 45.43001290000393s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_18.mp4'}
+[2026-05-10 17:45:05,639] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[9a36c469-98cc-4148-8252-b63a6eece805] succeeded in 0.031427199981408194s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-10 17:45:05,694] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 19 (mode=blur, speed=1)
+[2026-05-10 17:46:10,798] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 19 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_19.mp4
+[2026-05-10 17:46:10,800] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[0ac91db2-e727-4b28-b886-f432ed0c5745] succeeded in 65.13878670000122s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_19.mp4'}
+[2026-05-10 17:46:10,849] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[496af735-4e5f-4f13-884b-71c7c9dcb675] succeeded in 0.0293697000015527s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-10 17:46:10,893] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 20 (mode=blur, speed=1)
+[2026-05-10 17:46:45,126] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 20 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_20.mp4
+[2026-05-10 17:46:45,128] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[f7f8d6d6-ce53-4181-8454-9dee4a40cfd9] succeeded in 34.25811760002398s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_20.mp4'}
+[2026-05-10 17:46:45,189] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[d12fef39-397d-4a56-868b-c0fc32155d07] succeeded in 0.03636629998800345s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-10 17:46:45,220] INFO celery.app.trace: Task apps.videos.tasks.schedule_render_and_metadata[77c37d6e-a873-43fb-ab4b-4d52f16c5ac9] succeeded in 265.24306160002016s: {'status': 'completed', 'clips': 5, 'mode': 'inline'}
+[2026-05-10 17:46:45,248] INFO celery.app.trace: Task apps.videos.tasks.full_pipeline_task[9d4f4ad1-711c-4ae8-a14e-1484b54b2595] succeeded in 1271.0567685000133s: {'status': 'completed', 'mode': 'inline'}
+[2026-05-10 17:47:08,693] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[38cfd3d2-eda1-4365-8212-a4332d1b0ba5] succeeded in 0.23126090000732802s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-10 17:59:54,572] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:00:16,840] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:00:33,034] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:00:46,697] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:10:31,361] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:10:49,150] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:11:05,098] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:11:17,619] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:16:27,062] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:16:46,441] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:16:54,996] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:33:28,251] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:34:11,882] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:38:09,488] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:38:58,331] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 18:48:55,123] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 19:13:13,074] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 19:13:29,055] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 19:17:38,977] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-10 19:18:38,052] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut started for video 873100a7-6718-4f74-82af-10ad23c2bace (target 30s final, cut 30.0s at speed 1.0)
+[2026-05-10 19:18:38,164] INFO apps.videos.tasks: Cutting clip for moment 28: start=0.00s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-10 19:39:37,662] INFO apps.videos.tasks: Cutting clip for moment 29: start=27.30s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-11 10:03:22,241] INFO apps.videos.tasks: Cutting clip for moment 30: start=56.80s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-11 10:23:50,287] INFO apps.videos.tasks: Cutting clip for moment 31: start=558.00s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-11 11:08:52,862] INFO apps.videos.tasks: Cutting clip for moment 32: start=624.15s raw_duration=30.00s (speed=1.0 -> final=30.00s)
+[2026-05-11 11:09:08,178] INFO apps.videos.tasks: [Pipeline] Step 4/5 — Cut finished for video 873100a7-6718-4f74-82af-10ad23c2bace (5 clips, raw duration 30.00s, speed 1.0)
+[2026-05-11 11:09:08,472] INFO celery.app.trace: Task apps.videos.tasks.cut_clips_task[8b9b13de-9594-4e30-8849-f703d85c103c] succeeded in 57045.07710179998s: {'status': 'clips_created', 'count': 5}
+[2026-05-11 11:09:08,570] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 21 (mode=blur, speed=1.0, clip_edit_id=None)
+[2026-05-11 11:09:47,721] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 21 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_21.mp4
+[2026-05-11 11:09:47,722] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[327e7aff-a5ab-4175-b690-aad8d7d6d33f] succeeded in 39.19344740000088s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_21.mp4'}
+[2026-05-11 11:09:47,755] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[a9f5c500-0d8a-41b5-80d7-fcc7fdf81cb4] succeeded in 0.03187089998391457s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-11 11:09:47,780] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 22 (mode=blur, speed=1.0, clip_edit_id=None)
+[2026-05-11 11:10:42,189] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 22 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_22.mp4
+[2026-05-11 11:10:42,192] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[05d4edad-eec8-43a7-b1c1-c5faf2dbd351] succeeded in 54.43555729999207s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_22.mp4'}
+[2026-05-11 11:10:42,231] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[38a50b68-d5ea-4259-a33b-bc9ed0d2077f] succeeded in 0.03809519999776967s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-11 11:10:42,274] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 23 (mode=blur, speed=1.0, clip_edit_id=None)
+[2026-05-11 11:11:30,090] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 23 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_23.mp4
+[2026-05-11 11:11:30,092] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[c9c04733-814a-43d5-bf71-16536138f41b] succeeded in 47.85966310001095s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_23.mp4'}
+[2026-05-11 11:11:30,125] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[54e3e49f-ebc9-4847-bba3-4c630eb1a800] succeeded in 0.03150909999385476s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-11 11:11:30,151] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 24 (mode=blur, speed=1.0, clip_edit_id=None)
+[2026-05-11 11:12:41,499] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 24 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_24.mp4
+[2026-05-11 11:12:41,502] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[cc0ff19c-ea36-4003-910e-112161834c11] succeeded in 71.37590469999122s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_24.mp4'}
+[2026-05-11 11:12:41,548] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[8fc39eec-c5cd-4af5-b404-dc4b8fc1dc5a] succeeded in 0.044047399976989254s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-11 11:12:41,585] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render started for clip 25 (mode=blur, speed=1.0, clip_edit_id=None)
+[2026-05-11 11:13:28,051] INFO apps.videos.tasks: [Pipeline] Step 5/5 — Vertical render finished for clip 25 -> C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_25.mp4
+[2026-05-11 11:13:28,053] INFO celery.app.trace: Task apps.videos.tasks.render_vertical_task[571204df-89d8-42fa-87e0-7c8235b4cad3] succeeded in 46.50328199999058s: {'status': 'rendered', 'path': 'C:\Users\rsica\Documents\GitHub\CLIPFARM\backend\media\videos\rendered\qlw8GQkFrLU\rendered_25.mp4'}
+[2026-05-11 11:13:28,096] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[a582e41d-94b0-4b25-aced-fd1d20bbc2cd] succeeded in 0.04077540000434965s: {'status': 'metadata_generated', 'mode': 'fallback'}
+[2026-05-12 20:50:48,985] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-12 20:51:31,785] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3

@@ -1,0 +1,1217 @@
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from urllib.parse import urlparse
+from celery import shared_task
+from django.conf import settings
+from django.utils import timezone
+
+from .models import Video
+
+import yt_dlp
+import logging
+from django.db import transaction
+import time
+
+try:
+    from faster_whisper import WhisperModel
+    FASTER_WHISPER_AVAILABLE = True
+except Exception:
+    FASTER_WHISPER_AVAILABLE = False
+
+# Detect GPU availability for faster-whisper
+def detect_device():
+    """Auto-detect best device for transcription: cuda > cpu"""
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return 'cuda'
+    except Exception:
+        pass
+    return 'cpu'
+
+from .models import Segment
+
+logger = logging.getLogger(__name__)
+try:
+    import spacy
+except Exception:
+    spacy = None
+import ffmpeg
+from .models import Moment, Clip
+from celery import chain, group
+import redis
+
+# Import MODULE3 vertical editor if available
+MODULE3_DIR = Path(__file__).resolve().parent.parent.parent.parent / 'Scripts' / 'MODULE3'
+VERTICAL_EDITOR_AVAILABLE = False
+render_vertical_clip = None
+if MODULE3_DIR.exists():
+    try:
+        import importlib.util
+        import sys
+
+        # Load config.py manually to avoid conflict with backend/config package
+        _config_path = MODULE3_DIR / 'config.py'
+        _ve_path = MODULE3_DIR / 'vertical_editor.py'
+
+        spec_cfg = importlib.util.spec_from_file_location("module3_config", _config_path)
+        module3_config = importlib.util.module_from_spec(spec_cfg)
+        sys.modules["module3_config"] = module3_config
+        spec_cfg.loader.exec_module(module3_config)
+
+        # Temporarily shadow 'config' so vertical_editor imports the right one
+        _old_config = sys.modules.get('config')
+        sys.modules['config'] = module3_config
+
+        spec_ve = importlib.util.spec_from_file_location("module3_vertical_editor", _ve_path)
+        module3_ve = importlib.util.module_from_spec(spec_ve)
+        spec_ve.loader.exec_module(module3_ve)
+
+        # Restore original config module
+        if _old_config is not None:
+            sys.modules['config'] = _old_config
+        else:
+            del sys.modules['config']
+
+        render_vertical_clip = module3_ve.render_vertical_clip
+        VERTICAL_EDITOR_AVAILABLE = True
+        logger.info('MODULE3 vertical_editor loaded from %s', MODULE3_DIR)
+    except Exception as exc:
+        logger.warning('Could not import MODULE3 vertical_editor: %s', exc)
+else:
+    logger.warning('MODULE3 directory not found: %s', MODULE3_DIR)
+
+try:
+    import anthropic
+    ANTHROPIC_AVAILABLE = True
+except Exception:
+    ANTHROPIC_AVAILABLE = False
+
+try:
+    import webvtt
+    WEBVTT_AVAILABLE = True
+except Exception:
+    WEBVTT_AVAILABLE = False
+
+try:
+    import imageio_ffmpeg
+    IMAGEIO_FFMPEG_AVAILABLE = True
+except Exception:
+    IMAGEIO_FFMPEG_AVAILABLE = False
+
+
+def broker_is_available():
+    broker_url = getattr(settings, 'CELERY_BROKER_URL', '')
+    if not broker_url:
+        return False
+
+    parsed = urlparse(broker_url)
+    if parsed.scheme.startswith('redis'):
+        try:
+            client = redis.Redis(
+                host=parsed.hostname or 'localhost',
+                port=parsed.port or 6379,
+                db=int((parsed.path or '/0').strip('/') or 0),
+                password=parsed.password,
+                socket_connect_timeout=1,
+                socket_timeout=1,
+            )
+            return bool(client.ping())
+        except Exception:
+            return False
+
+    return False
+
+
+def resolve_ffmpeg_binary():
+    configured = os.environ.get('FFMPEG_BINARY')
+    if configured and Path(configured).exists():
+        return configured
+
+    system_binary = shutil.which('ffmpeg')
+    if system_binary:
+        return system_binary
+
+    if IMAGEIO_FFMPEG_AVAILABLE:
+        try:
+            return imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            pass
+
+    raise RuntimeError(
+        'ffmpeg binary not found. Install ffmpeg or add imageio-ffmpeg to the environment.'
+    )
+
+
+def build_fallback_metadata(text_source, video_language):
+    clean_lines = [line.strip() for line in text_source.splitlines() if line.strip()]
+    excerpt = ' '.join(clean_lines)[:220].strip()
+    title_prefix = 'Clip' if (video_language or '').lower() != 'fr' else 'Extrait'
+    description_prefix = 'Auto-generated summary' if (video_language or '').lower() != 'fr' else 'Résumé auto'
+    words = []
+    for token in excerpt.replace('\n', ' ').split():
+        normalized = ''.join(ch for ch in token if ch.isalnum())
+        if len(normalized) >= 5:
+            words.append(normalized.lower())
+    hashtags = []
+    for word in words:
+        tag = f'#{word[:24]}'
+        if tag not in hashtags:
+            hashtags.append(tag)
+        if len(hashtags) >= 5:
+            break
+    return {
+        'title': f'{title_prefix}: {excerpt[:60] or "moment fort"}',
+        'description': f'{description_prefix}: {excerpt or text_source[:160]}',
+        'hashtags': hashtags or ['#clip', '#shorts'],
+    }
+
+
+def build_ydl_options(outtmpl=None, allow_subtitles=True, quiet=True):
+    options = {
+        'quiet': quiet,
+        'no_warnings': quiet,
+    }
+    if outtmpl is not None:
+        options['outtmpl'] = {'default': outtmpl}
+    if allow_subtitles:
+        options.update({
+            'writesubtitles': True,
+            'writeautomaticsub': True,
+            'subtitlesformat': 'vtt/best',
+        })
+    return options
+
+
+def check_cancel_requested(video, step_name=None):
+    video.refresh_from_db(fields=['cancel_requested', 'status', 'metadata', 'updated_at'])
+    if video.cancel_requested or video.status == 'cancelled':
+        video.status = 'cancelled'
+        video.metadata = video.metadata or {}
+        if step_name:
+            video.metadata['current_step'] = step_name
+            video.metadata['current_message'] = f'Arrêt demandé pendant {step_name}'
+        video.save(update_fields=['status', 'metadata', 'updated_at'])
+        return True
+    return False
+
+
+@shared_task(bind=True)
+def download_video_task(self, video_pk):
+    try:
+        video = Video.objects.get(pk=video_pk)
+    except Video.DoesNotExist:
+        return {'error': 'Video not found'}
+
+    logger.info('[Pipeline] Step 1/5 — Download started for video %s', video_pk)
+    video.status = 'downloading'
+    video.updated_at = timezone.now()
+    video.save()
+
+    try:
+        ydl_opts = build_ydl_options(allow_subtitles=False)
+        ydl_opts['noplaylist'] = True
+
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(video.source_url, download=False)
+            video_id = info.get('id') or info.get('url') or ''
+
+            dest_dir = Path(settings.MEDIA_ROOT) / 'videos' / 'raw' / video_id
+            dest_dir.mkdir(parents=True, exist_ok=True)
+
+        download_opts = build_ydl_options(
+            outtmpl=str(dest_dir / '%(title)s_%(id)s.%(ext)s'),
+            allow_subtitles=True,
+        )
+        download_opts['noplaylist'] = True
+
+        try:
+            with yt_dlp.YoutubeDL(download_opts) as download_ydl:
+                download_ydl.download([video.source_url])
+        except Exception as subtitle_exc:
+            logger.warning('Download with subtitles failed for %s: %s', video.source_url, subtitle_exc)
+            retry_opts = build_ydl_options(
+                outtmpl=str(dest_dir / '%(title)s_%(id)s.%(ext)s'),
+                allow_subtitles=False,
+            )
+            retry_opts['noplaylist'] = True
+            with yt_dlp.YoutubeDL(retry_opts) as retry_ydl:
+                retry_ydl.download([video.source_url])
+            info = dict(info)
+            info['subtitle_download_error'] = str(subtitle_exc)
+
+        # write metadata.json
+        meta_file = dest_dir / 'metadata.json'
+        with meta_file.open('w', encoding='utf-8') as f:
+            json.dump(info, f, ensure_ascii=False, indent=2)
+
+        video.video_id = video_id
+        video.title = info.get('title', '')
+        video.downloads_path = str(dest_dir)
+        video.metadata = info
+        video.status = 'downloaded'
+        video.updated_at = timezone.now()
+        video.save()
+
+        logger.info('[Pipeline] Step 1/5 — Download finished for video %s (%s)', video_pk, video_id)
+        return {'status': 'downloaded', 'video_id': video_id}
+
+    except Exception as e:
+        logger.error('[Pipeline] Step 1/5 — Download failed for video %s: %s', video_pk, e)
+        video.status = 'error'
+        video.metadata = video.metadata or {}
+        video.metadata['download_exception'] = str(e)
+        video.updated_at = timezone.now()
+        video.save()
+        return {'error': 'download failed', 'exception': str(e)}
+
+
+@shared_task(bind=True)
+def download_video_or_playlist_task(self, video_pk, is_playlist=False):
+    """
+    Download a single video or entire playlist with progress tracking
+    """
+    try:
+        video = Video.objects.get(pk=video_pk)
+    except Video.DoesNotExist:
+        return {'error': 'Video not found'}
+
+    # Store task ID for cancellation
+    video.celery_task_id = self.request.id
+    video.status = 'downloading'
+    video.is_playlist = is_playlist
+    video.progress_percentage = 0
+    video.downloaded_count = 0
+    video.updated_at = timezone.now()
+    video.save()
+
+    try:
+        # Check if it's a playlist
+        ydl_opts_info = build_ydl_options(allow_subtitles=False)
+        ydl_opts_info['noplaylist'] = not is_playlist
+        
+        with yt_dlp.YoutubeDL(ydl_opts_info) as ydl:
+            info = ydl.extract_info(video.source_url, download=False)
+        
+        # Detect playlist
+        if 'entries' in info:
+            entries = info['entries']
+            if entries:
+                video.is_playlist = True
+                video.playlist_size = len(entries)
+                video.save()
+        else:
+            entries = [info]
+
+        # Download each entry
+        downloaded_videos = []
+        for idx, entry_info in enumerate(entries):
+            video.refresh_from_db(fields=['cancel_requested', 'status'])
+            if video.cancel_requested or video.status == 'cancelled':
+                video.status = 'cancelled'
+                video.celery_task_id = ''
+                video.save()
+                return {'status': 'cancelled'}
+
+            video_id = entry_info.get('id', f'video_{idx}')
+            dest_dir = Path(settings.MEDIA_ROOT) / 'videos' / 'raw' / video_id
+            dest_dir.mkdir(parents=True, exist_ok=True)
+
+            ydl_opts = build_ydl_options(
+                outtmpl=str(dest_dir / '%(title)s_%(id)s.%(ext)s'),
+                allow_subtitles=True,
+            )
+            ydl_opts['noplaylist'] = True
+
+            def progress_hook(data):
+                if data.get('status') == 'downloading':
+                    total_bytes = data.get('total_bytes') or data.get('total_bytes_estimate') or 0
+                    downloaded_bytes = data.get('downloaded_bytes') or 0
+                    if total_bytes > 0:
+                        item_progress = int((downloaded_bytes / total_bytes) * 100)
+                        item_progress = max(1, min(99, item_progress))
+                        overall = int(((idx + item_progress / 100) / max(len(entries), 1)) * 100)
+                        video.progress_percentage = max(video.progress_percentage, min(99, overall))
+                        video.status = 'downloading'
+                        video.updated_at = timezone.now()
+                        video.save(update_fields=['progress_percentage', 'status', 'updated_at'])
+
+                if data.get('status') == 'finished':
+                    video.progress_percentage = max(video.progress_percentage, int(((idx + 1) / max(len(entries), 1)) * 100))
+                    video.downloaded_count = idx + 1
+                    video.updated_at = timezone.now()
+                    video.save(update_fields=['progress_percentage', 'downloaded_count', 'updated_at'])
+
+            source_entry_url = entry_info.get('webpage_url') or entry_info.get('url') or video.source_url
+            entry_metadata = dict(entry_info)
+
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.add_progress_hook(progress_hook)
+                    ydl.download([source_entry_url])
+            except Exception as subtitle_exc:
+                logger.warning('Download with subtitles failed for %s: %s', source_entry_url, subtitle_exc)
+                retry_opts = build_ydl_options(
+                    outtmpl=str(dest_dir / '%(title)s_%(id)s.%(ext)s'),
+                    allow_subtitles=False,
+                )
+                retry_opts['noplaylist'] = True
+                with yt_dlp.YoutubeDL(retry_opts) as retry_ydl:
+                    retry_ydl.add_progress_hook(progress_hook)
+                    retry_ydl.download([source_entry_url])
+                entry_metadata['subtitle_download_error'] = str(subtitle_exc)
+
+            # Write metadata
+            meta_file = dest_dir / 'metadata.json'
+            with meta_file.open('w', encoding='utf-8') as f:
+                json.dump(entry_metadata, f, ensure_ascii=False, indent=2)
+
+            downloaded_videos.append({
+                'id': video_id,
+                'title': entry_info.get('title', ''),
+                'path': str(dest_dir),
+            })
+
+            # Update progress
+            progress = int((idx + 1) / len(entries) * 100) if entries else 0
+            video.progress_percentage = progress
+            video.downloaded_count = idx + 1
+            video.updated_at = timezone.now()
+            video.save()
+
+        # If playlist, use first video as main record
+        if len(downloaded_videos) > 0:
+            first_vid = downloaded_videos[0]
+            video.video_id = first_vid['id']
+            video.title = first_vid['title'] if not is_playlist else f"Playlist: {video.title or first_vid['title']}"
+            video.downloads_path = first_vid['path']
+
+        video.status = 'downloaded'
+        video.progress_percentage = 100
+        video.celery_task_id = ''
+        video.updated_at = timezone.now()
+        video.save()
+
+        return {
+            'status': 'downloaded',
+            'video_count': len(downloaded_videos),
+            'is_playlist': video.is_playlist,
+        }
+
+    except Exception as e:
+        video.status = 'error'
+        video.metadata = video.metadata or {}
+        video.metadata['download_exception'] = str(e)
+        video.celery_task_id = ''
+        video.updated_at = timezone.now()
+        video.save()
+        return {'error': 'download failed', 'exception': str(e)}
+
+
+@shared_task(bind=True)
+def transcribe_video_task(self, video_pk, model_size='tiny'):
+    """Transcribe video audio using faster-whisper. Defaults to 'tiny' model for speed.
+    
+    Args:
+        video_pk: Video primary key
+        model_size: whisper model size ('tiny', 'base', 'small', 'medium', 'large')
+                   Defaults to 'tiny' for fastest transcription
+    """
+    try:
+        video = Video.objects.get(pk=video_pk)
+    except Video.DoesNotExist:
+        return {'error': 'Video not found'}
+
+    logger.info('[Pipeline] Step 2/5 — Transcription started for video %s (model=%s)', video_pk, model_size)
+    video.status = 'processing'
+    video.updated_at = timezone.now()
+    video.save()
+
+    if not video.downloads_path:
+        video.status = 'error'
+        video.metadata = video.metadata or {}
+        video.metadata['transcribe_error'] = 'no downloads_path'
+        video.save()
+        return {'error': 'no downloads_path'}
+
+    dest_dir = Path(video.downloads_path)
+    media_files = list(dest_dir.glob('*.mp4')) + list(dest_dir.glob('*.mkv')) + list(dest_dir.glob('*.webm'))
+    if not media_files:
+        video.status = 'error'
+        video.metadata = video.metadata or {}
+        video.metadata['transcribe_error'] = 'no media file found'
+        video.save()
+        return {'error': 'no media file found'}
+
+    audio_path = str(media_files[0])
+
+    transcripts_dir = Path(settings.MEDIA_ROOT) / 'videos' / 'transcripts' / (video.video_id or str(video.id))
+    transcripts_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        if check_cancel_requested(video, 'transcribe'):
+            return {'status': 'cancelled'}
+        segments = []
+        vtt_files = list(dest_dir.glob('*.vtt'))
+        if vtt_files and WEBVTT_AVAILABLE:
+            # Prefer already-downloaded subtitles when they exist; this is much faster than Whisper.
+            for v in webvtt.read(str(vtt_files[0])):
+                if check_cancel_requested(video, 'transcribe'):
+                    return {'status': 'cancelled'}
+                segments.append({'start': float(v.start_in_seconds), 'end': float(v.end_in_seconds), 'text': v.text})
+        elif FASTER_WHISPER_AVAILABLE:
+            # Auto-detect device, with environment override capability
+            device = getattr(settings, 'FASTER_WHISPER_DEVICE', os.environ.get('FASTER_WHISPER_DEVICE', None))
+            if device is None:
+                device = detect_device()  # auto-detect GPU if available
+            
+            # Use faster defaults: lower beam_size, choose compute type based on device
+            beam_size = int(getattr(settings, 'FASTER_WHISPER_BEAM_SIZE', os.environ.get('FASTER_WHISPER_BEAM_SIZE', '1')))
+            if compute_type := os.environ.get('FASTER_WHISPER_COMPUTE_TYPE') or getattr(settings, 'FASTER_WHISPER_COMPUTE_TYPE', None):
+                compute_type = compute_type
+            else:
+                # Choose compute type based on device: float16 on GPU (faster), int8 on CPU (memory-efficient)
+                compute_type = 'float16' if device == 'cuda' else 'int8'
+            
+            logger.info('Transcription config: model=%s device=%s beam_size=%s compute_type=%s', model_size, device, beam_size, compute_type)
+            t0 = time.time()
+            try:
+                model = WhisperModel(model_size, device=device, compute_type=compute_type)
+            except Exception as exc:
+                logger.exception('Failed to load WhisperModel on device=%s: %s', device, exc)
+                raise
+            t1 = time.time()
+            logger.info('WhisperModel (%s) loaded in %.2fs on %s', model_size, t1 - t0, device)
+
+            t_start = time.time()
+            result = model.transcribe(audio_path, beam_size=beam_size)
+            t_end = time.time()
+            logger.info('Transcription of %s completed in %.2fs (%.1f min) on %s', Path(audio_path).name, t_end - t_start, (t_end - t_start) / 60, device)
+
+            whisper_segments = result[0] if isinstance(result, tuple) else result.get('segments', [])
+            for seg in whisper_segments:
+                if check_cancel_requested(video, 'transcribe'):
+                    return {'status': 'cancelled'}
+                start = getattr(seg, 'start', None)
+                end = getattr(seg, 'end', None)
+                text = getattr(seg, 'text', None)
+                if start is None and isinstance(seg, dict):
+                    start = seg.get('start')
+                    end = seg.get('end')
+                    text = seg.get('text')
+                segments.append({'start': float(start), 'end': float(end), 'text': text})
+        else:
+            raise RuntimeError('faster-whisper not available and no .vtt to parse')
+
+        # persist segments to DB and write files
+        with transaction.atomic():
+            Segment.objects.filter(video=video).delete()
+            for s in segments:
+                Segment.objects.create(video=video, start=s['start'], end=s['end'], text=s['text'])
+
+        # write transcripts
+        txt_file = transcripts_dir / 'transcript.txt'
+        json_file = transcripts_dir / 'transcript.json'
+        vtt_file = transcripts_dir / 'transcript.vtt'
+
+        with txt_file.open('w', encoding='utf-8') as f_txt, json_file.open('w', encoding='utf-8') as f_json, vtt_file.open('w', encoding='utf-8') as f_vtt:
+            f_vtt.write('WEBVTT\n\n')
+            for idx, s in enumerate(segments, start=1):
+                f_txt.write(s['text'].strip() + '\n')
+            f_json.write(json.dumps(segments, ensure_ascii=False, indent=2))
+            # write VTT blocks
+            for s in segments:
+                start_h = _format_timestamp(s['start'])
+                end_h = _format_timestamp(s['end'])
+                f_vtt.write(f"{start_h} --> {end_h}\n{s['text'].strip()}\n\n")
+
+        video.metadata = video.metadata or {}
+        video.metadata['transcript_path'] = str(transcripts_dir)
+        video.status = 'downloaded'
+        video.updated_at = timezone.now()
+        video.save()
+
+        logger.info('[Pipeline] Step 2/5 — Transcription finished for video %s (%s segments)', video_pk, len(segments))
+        return {'status': 'transcribed', 'segments': len(segments)}
+
+    except Exception as e:
+        logger.error('[Pipeline] Step 2/5 — Transcription failed for video %s: %s', video_pk, e)
+        video.status = 'error'
+        video.metadata = video.metadata or {}
+        video.metadata['transcribe_exception'] = str(e)
+        video.updated_at = timezone.now()
+        video.save()
+        try:
+            raise
+        except Exception as exc:
+            raise self.retry(exc=exc, countdown=60, max_retries=3)
+
+
+def _format_timestamp(seconds: float) -> str:
+    # format seconds into HH:MM:SS.mmm
+    ms = int((seconds - int(seconds)) * 1000)
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
+
+
+def _format_ass_timestamp(seconds: float) -> str:
+    total_cs = max(0, int(round(float(seconds) * 100)))
+    hours = total_cs // 360000
+    minutes = (total_cs % 360000) // 6000
+    secs = (total_cs % 6000) // 100
+    centis = total_cs % 100
+    return f"{hours}:{minutes:02d}:{secs:02d}.{centis:02d}"
+
+
+def _ass_color(color: str) -> str:
+    value = (color or '#FFFFFF').strip().lstrip('#')
+    if len(value) != 6:
+        value = 'FFFFFF'
+    red, green, blue = value[0:2], value[2:4], value[4:6]
+    return f"&H00{blue}{green}{red}"
+
+
+def _escape_drawtext_text(value: str) -> str:
+    return (
+        (value or '')
+        .replace('\\', '\\\\')
+        .replace(':', '\\:')
+        .replace("'", r"\'")
+        .replace('%', '\\%')
+        .replace('\n', ' ')
+    )
+
+
+def _escape_filter_path(path_value: str | Path) -> str:
+    return Path(path_value).resolve().as_posix().replace(':', '\\:')
+
+
+def _build_clip_ass_captions(clip, edit_settings: dict) -> str | None:
+    transcript_path = None
+    video_metadata = clip.video.metadata or {}
+    transcript_root = video_metadata.get('transcript_path')
+    if transcript_root:
+        transcript_path = Path(transcript_root) / 'transcript.vtt'
+
+    if not transcript_path or not transcript_path.exists() or not WEBVTT_AVAILABLE:
+        return None
+
+    start_offset = float(getattr(getattr(clip, 'moment', None), 'start_time', 0.0) or 0.0)
+    end_offset = float(getattr(getattr(clip, 'moment', None), 'end_time', 0.0) or 0.0)
+    if end_offset <= start_offset:
+        end_offset = start_offset + 5.0
+
+    caption_style = str(edit_settings.get('captions_style') or 'bold_bottom').lower()
+    font_size = int(edit_settings.get('captions_font_size') or 48)
+    if caption_style == 'minimal_top':
+        font_size = max(28, font_size - 8)
+    elif caption_style == 'karaoke':
+        font_size = max(40, font_size)
+
+    margin_v = int(edit_settings.get('captions_position_v') or 80)
+    primary_color = _ass_color(edit_settings.get('captions_color') or '#FFFFFF')
+    bg_color = _ass_color(edit_settings.get('captions_bg_color') or '#000000')
+    bold = 1 if caption_style != 'minimal_top' else 0
+    outline = 2 if caption_style != 'minimal_top' else 1
+    shadow = 1 if caption_style != 'minimal_top' else 0
+    alignment = 2 if caption_style != 'minimal_top' else 8
+
+    style_line = (
+        'Style: Default,Arial,'
+        f'{font_size},'
+        f'{primary_color},&H00000000,{bg_color},&H64000000,'
+        f'{bold},0,0,0,100,100,0,0,1,{outline},{shadow},{alignment},40,40,{margin_v},1'
+    )
+
+    lines = [
+        '[Script Info]',
+        'ScriptType: v4.00+',
+        'PlayResX: 1080',
+        'PlayResY: 1920',
+        '[V4+ Styles]',
+        'Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding',
+        style_line,
+        '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ]
+
+    clip_lines = []
+    for cue in webvtt.read(str(transcript_path)):
+        cue_start = float(cue.start_in_seconds)
+        cue_end = float(cue.end_in_seconds)
+        if cue_end <= start_offset or cue_start >= end_offset:
+            continue
+        local_start = max(0.0, cue_start - start_offset)
+        local_end = max(local_start + 0.1, min(cue_end, end_offset) - start_offset)
+        text = (cue.text or '').strip().replace('\n', r'\N')
+        if not text:
+            continue
+        clip_lines.append(
+            'Dialogue: 0,'
+            f'{_format_ass_timestamp(local_start)},'
+            f'{_format_ass_timestamp(local_end)},'
+            f'Default,,0,0,0,,{text}'
+        )
+
+    if not clip_lines:
+        fallback_text = (
+            edit_settings.get('caption_text')
+            or getattr(getattr(clip, 'moment', None), 'transcript_excerpt', '')
+            or clip.ai_title
+            or ''
+        ).strip()
+        if fallback_text:
+            clip_length = max(1.0, end_offset - start_offset)
+            clip_lines.append(
+                'Dialogue: 0,0:00:00.00,'
+                f'{_format_ass_timestamp(clip_length)},'
+                f"Default,,0,0,0,,{fallback_text.replace(chr(10), r'\\N')}"
+            )
+
+    if not clip_lines:
+        return None
+
+    ass_path = Path(tempfile.gettempdir()) / f'clipfarm_{clip.pk}_captions.ass'
+    ass_path.write_text('\n'.join(lines + clip_lines), encoding='utf-8')
+    return str(ass_path)
+
+
+@shared_task(bind=True)
+def analyze_moments_task(self, video_pk, window_size=5, top_k=5):
+    try:
+        video = Video.objects.get(pk=video_pk)
+    except Video.DoesNotExist:
+        return {'error': 'Video not found'}
+
+    logger.info('[Pipeline] Step 3/5 — Analysis started for video %s', video_pk)
+    video.status = 'processing'
+    video.updated_at = timezone.now()
+    video.save()
+
+    global spacy
+    if spacy is None:
+        try:
+            import spacy as _spacy
+            spacy = _spacy
+        except Exception as exc:
+            logger.exception('spaCy import failed for video %s', video_pk)
+            video.status = 'error'
+            video.metadata = video.metadata or {}
+            video.metadata['analyze_error'] = f'spaCy import failed: {exc}'
+            video.updated_at = timezone.now()
+            video.save(update_fields=['status', 'metadata', 'updated_at'])
+            return {'error': 'spaCy import failed'}
+
+    # load language model
+    lang = (video.language or '').lower()
+    model_name = 'fr_core_news_sm' if lang == 'fr' else 'en_core_web_sm'
+
+    try:
+        nlp = spacy.load(model_name)
+    except Exception as e:
+        logger.exception('Failed to load spaCy model %s', model_name)
+        raise self.retry(exc=e, countdown=60, max_retries=3)
+
+    segments = list(Segment.objects.filter(video=video).order_by('start'))
+    if not segments:
+        video.metadata = video.metadata or {}
+        video.metadata['analyze_error'] = 'no segments to analyze'
+        video.save()
+        return {'error': 'no segments found'}
+
+    # sliding window over segments
+    windows = []
+    limit = max(1, len(segments) - window_size + 1)
+    for i in range(0, limit):
+        if check_cancel_requested(video, 'analyze'):
+            return {'status': 'cancelled'}
+        window_segs = segments[i:i + window_size]
+        text = ' '.join(s.text for s in window_segs)
+        doc = nlp(text)
+        ents = len(list(doc.ents))
+        noun_chunks = len(list(doc.noun_chunks))
+        score = ents + 0.5 * noun_chunks
+        start_time = float(window_segs[0].start)
+        end_time = float(window_segs[-1].end)
+        excerpt = (text[:300] + '...') if len(text) > 300 else text
+        windows.append({'start': start_time, 'end': end_time, 'score': float(score), 'excerpt': excerpt, 'i': i})
+
+    windows_sorted = sorted(windows, key=lambda w: w['score'], reverse=True)
+    selected = []
+    for w in windows_sorted:
+        overlap = False
+        for s in selected:
+            if not (w['end'] <= s['start'] or w['start'] >= s['end']):
+                overlap = True
+                break
+        if not overlap:
+            selected.append(w)
+        if len(selected) >= top_k:
+            break
+
+    with transaction.atomic():
+        Moment.objects.filter(video=video).delete()
+        for rank, w in enumerate(sorted(selected, key=lambda x: x['start']), start=1):
+            Moment.objects.create(
+                video=video,
+                rank=rank,
+                score=w['score'],
+                start_time=w['start'],
+                end_time=w['end'],
+                transcript_excerpt=w['excerpt'],
+            )
+
+    video.metadata = video.metadata or {}
+    video.metadata['analyzed'] = True
+    video.updated_at = timezone.now()
+    video.save()
+
+    logger.info('[Pipeline] Step 3/5 — Analysis finished for video %s (%s moments)', video_pk, len(selected))
+    return {'status': 'analyzed', 'moments': len(selected)}
+
+
+@shared_task(bind=True)
+def cut_clips_task(self, video_pk, max_clips=5, clip_duration=30, speed=1.0):
+    try:
+        video = Video.objects.get(pk=video_pk)
+    except Video.DoesNotExist:
+        return {'error': 'Video not found'}
+
+    _speed = max(0.5, float(speed))
+    cut_duration = float(clip_duration) * _speed
+    logger.info('[Pipeline] Step 4/5 — Cut started for video %s (target %ss final, cut %ss at speed %s)', video_pk, clip_duration, cut_duration, _speed)
+    video.status = 'processing'
+    video.updated_at = timezone.now()
+    video.save()
+
+    if not video.downloads_path:
+        video.metadata = video.metadata or {}
+        video.metadata['cut_error'] = 'no downloads_path'
+        video.save()
+        return {'error': 'no downloads_path'}
+
+    dest_dir = Path(video.downloads_path)
+    media_files = list(dest_dir.glob('*.mp4')) + list(dest_dir.glob('*.mkv')) + list(dest_dir.glob('*.webm'))
+    if not media_files:
+        video.metadata = video.metadata or {}
+        video.metadata['cut_error'] = 'no media file found'
+        video.save()
+        return {'error': 'no media file found'}
+
+    source_file = str(media_files[0])
+    clips_root = Path(settings.MEDIA_ROOT) / 'videos' / 'clips' / (video.video_id or str(video.id))
+    clips_root.mkdir(parents=True, exist_ok=True)
+
+    moments = list(Moment.objects.filter(video=video).order_by('rank')[:int(max_clips)])
+    if not moments:
+        video.metadata = video.metadata or {}
+        video.metadata['cut_error'] = 'no moments to cut'
+        video.save()
+        return {'error': 'no moments found'}
+
+    results = []
+    for m in moments:
+        if check_cancel_requested(video, 'cut'):
+            return {'status': 'cancelled', 'count': len(results)}
+        clip = Clip.objects.create(video=video, moment=m, status='processing')
+        out_path = clips_root / f'clip_{m.pk}.mp4'
+        moment_length = max(1.0, float(m.end_time - m.start_time))
+        target_duration = cut_duration if cut_duration > 0 else moment_length
+        midpoint = float(m.start_time) + moment_length / 2
+        half = target_duration / 2
+        start = max(0.0, midpoint - half)
+        duration = target_duration
+        try:
+            logger.info('Cutting clip for moment %s: start=%.2fs raw_duration=%.2fs (speed=%s -> final=%.2fs)', m.pk, start, duration, _speed, float(clip_duration))
+            (ffmpeg
+             .input(source_file, ss=start)
+             .output(str(out_path), t=duration, vcodec='libx264', acodec='aac', preset='fast')
+             .overwrite_output()
+             .run(cmd=resolve_ffmpeg_binary(), quiet=True)
+             )
+
+            clip.file_path = str(out_path)
+            clip.status = 'done'
+            final_duration = float(clip_duration) if float(clip_duration) > 0 else (duration / _speed if _speed > 0 else duration)
+            clip.metadata = {
+                'duration': final_duration,
+                'score': m.score,
+                'start_offset': float(start),
+                'source_start': float(m.start_time),
+                'source_end': float(m.end_time),
+            }
+            clip.save()
+            results.append({'clip_id': clip.pk, 'path': clip.file_path})
+        except Exception as e:
+            logger.exception('Failed to cut clip for moment %s', m.pk)
+            clip.status = 'error'
+            clip.metadata = {'error': str(e)}
+            clip.save()
+
+    video.metadata = video.metadata or {}
+    video.metadata['clips_created'] = len(results)
+    video.metadata['clips_requested'] = int(max_clips)
+    video.metadata['clip_duration_seconds'] = float(clip_duration)
+    video.metadata['clip_speed'] = _speed
+    video.status = 'done'
+    video.updated_at = timezone.now()
+    video.save()
+
+    logger.info('[Pipeline] Step 4/5 — Cut finished for video %s (%s clips, raw duration %.2fs, speed %s)', video_pk, len(results), cut_duration, _speed)
+    return {'status': 'clips_created', 'count': len(results)}
+
+
+@shared_task(bind=True)
+def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None, music_volume=0.5, clip_edit_id=None):
+    """Render clip with optional ClipEdit settings applied.
+    
+    Args:
+        clip_pk: Primary key of the Clip to render
+        mode: Background mode ('blur', 'bars') - can be overridden by ClipEdit
+        speed: Playback speed - can be overridden by ClipEdit
+        music_path: Path to music file - can be overridden by ClipEdit
+        music_volume: Music volume (0-1) - can be overridden by ClipEdit
+        clip_edit_id: If provided, fetch ClipEdit settings and apply them
+    """
+    try:
+        clip = Clip.objects.get(pk=clip_pk)
+    except Clip.DoesNotExist:
+        return {'error': 'Clip not found'}
+    
+    # Load ClipEdit settings if provided
+    clip_edit = None
+    edit_settings = None
+    if clip_edit_id:
+        try:
+            from .models import ClipEdit
+            clip_edit = ClipEdit.objects.get(pk=clip_edit_id)
+            edit_settings = clip_edit.to_dict()
+            clip_metadata = clip.metadata or {}
+            caption_source = getattr(getattr(clip, 'moment', None), 'transcript_excerpt', '') or clip.ai_title or clip_metadata.get('caption_text', '')
+            edit_settings['caption_text'] = caption_source
+            edit_settings['fontfile'] = r'C:\Windows\Fonts\arial.ttf'
+            captions_file = _build_clip_ass_captions(clip, edit_settings)
+            if captions_file:
+                edit_settings['captions_file'] = captions_file
+            # Override parameters with ClipEdit settings if enabled
+            if clip_edit.speed_enabled:
+                speed = clip_edit.speed_factor
+            if clip_edit.music_enabled and clip_edit.music_path:
+                music_path = clip_edit.music_path
+                music_volume = clip_edit.music_volume
+
+            clip.metadata = clip_metadata
+            clip.metadata['clip_edit'] = edit_settings
+            clip.save(update_fields=['metadata'])
+        except Exception as e:
+            logger.warning('Failed to load ClipEdit %s: %s', clip_edit_id, e)
+    
+    clip.status = 'rendering'
+    clip.save()
+
+    if not clip.file_path:
+        clip.status = 'error'
+        clip.metadata = clip.metadata or {}
+        clip.metadata['render_error'] = 'no file_path'
+        clip.save()
+        return {'error': 'no file_path'}
+
+    src = Path(clip.file_path)
+    if not src.exists():
+        clip.status = 'error'
+        clip.metadata = clip.metadata or {}
+        clip.metadata['render_error'] = 'source missing'
+        clip.save()
+        return {'error': 'source missing'}
+
+    out_dir = Path(settings.MEDIA_ROOT) / 'videos' / 'rendered' / (clip.video.video_id or str(clip.video.id))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f'rendered_{clip.pk}.mp4'
+
+    # If the clip was already rendered (source lives in rendered dir), skip re-encoding
+    if src.parent == out_dir:
+        logger.info('[Pipeline] Step 5/5 — Clip %s already rendered at %s, skipping re-encode', clip_pk, src)
+        clip.status = 'rendered'
+        if not clip.rendered_at:
+            clip.rendered_at = timezone.now()
+        clip.save()
+        return {'status': 'rendered', 'path': str(src)}
+
+    try:
+        logger.info('[Pipeline] Step 5/5 — Vertical render started for clip %s (mode=%s, speed=%s, clip_edit_id=%s)', clip_pk, mode, speed, clip_edit_id)
+
+        if VERTICAL_EDITOR_AVAILABLE and render_vertical_clip is not None:
+            render_vertical_clip(
+                input_video=src,
+                output_video=out_path,
+                background_mode=mode,
+                speed=float(speed),
+                music_path=music_path,
+                music_volume=float(music_volume),
+                edit_settings=edit_settings,
+            )
+        else:
+            # Fallback built-in ffmpeg command (same logic as MODULE3)
+            TARGET_WIDTH = 1080
+            TARGET_HEIGHT = 1920
+            TARGET_FPS = 30
+
+            _speed = max(0.5, min(float(speed), 2.0))
+            _music_volume = max(0.0, min(float(music_volume), 1.0))
+
+            fg = (
+                f"[0:v]fps={TARGET_FPS},"
+                f"setpts=PTS/{_speed:.5f},"
+                f"scale={TARGET_WIDTH}:{TARGET_HEIGHT}:force_original_aspect_ratio=decrease,"
+                "setsar=1[v0]"
+            )
+
+            # Apply mirror settings from ClipEdit if available
+            if clip_edit and clip_edit.mirror_enabled:
+                if clip_edit.mirror_direction == 'vertical':
+                    fg += ',vflip'
+                elif clip_edit.mirror_direction == 'horizontal':
+                    fg += ',hflip'
+            
+            fg += '[v0]'
+
+            if mode == 'bars':
+                bg = f"[v0]pad={TARGET_WIDTH}:{TARGET_HEIGHT}:(ow-iw)/2:(oh-ih)/2:black[vout]"
+            else:
+                bg = (
+                    f"[0:v]fps={TARGET_FPS},"
+                    f"setpts=PTS/{_speed:.5f},"
+                    f"scale={TARGET_WIDTH}:{TARGET_HEIGHT}:force_original_aspect_ratio=increase,"
+                    f"crop={TARGET_WIDTH}:{TARGET_HEIGHT},"
+                    f"gblur=sigma=28[bg];"
+                    "[bg][v0]overlay=(W-w)/2:(H-h)/2[vout]"
+                )
+
+            base_audio = f"[0:a]atempo={_speed:.5f}[a0]"
+
+            _music_enabled = bool(music_path) and Path(music_path).exists()
+            if _music_enabled:
+                music_audio = f"[1:a]aloop=loop=-1:size=2147483647,volume={_music_volume:.3f}[a1]"
+                mix = "[a0][a1]amix=inputs=2:duration=first:dropout_transition=2[aout]"
+                filter_complex = ";".join([fg, bg, base_audio, music_audio, mix])
+                cmd = [resolve_ffmpeg_binary(), "-y", "-i", str(src), "-stream_loop", "-1", "-i", str(music_path)]
+            else:
+                filter_complex = ";".join([fg, bg, base_audio, "[a0]anull[aout]"])
+                cmd = [resolve_ffmpeg_binary(), "-y", "-i", str(src)]
+
+            cmd += [
+                "-filter_complex", filter_complex,
+                "-map", "[vout]",
+                "-map", "[aout]",
+                "-c:v", "libx264",
+                "-preset", "medium",
+                "-crf", "20",
+                "-c:a", "aac",
+                "-movflags", "+faststart",
+                str(out_path),
+            ]
+
+            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+        if not out_path.exists():
+            raise RuntimeError("ffmpeg completed but output file is missing")
+
+        clip.file_path = str(out_path)
+        clip.status = 'rendered'
+        clip.rendered_at = timezone.now()
+        clip.save()
+
+        # delete source clip to save space (only if it was the original cut, not an already-rendered file)
+        try:
+            if src.exists() and src.parent != out_dir:
+                src.unlink()
+        except Exception:
+            pass
+
+        logger.info('[Pipeline] Step 5/5 — Vertical render finished for clip %s -> %s', clip_pk, out_path)
+        return {'status': 'rendered', 'path': str(out_path)}
+
+    except Exception as e:
+        logger.error('[Pipeline] Step 5/5 — Vertical render failed for clip %s: %s', clip_pk, e)
+        clip.status = 'error'
+        clip.metadata = clip.metadata or {}
+        clip.metadata['render_exception'] = str(e)
+        clip.save()
+        raise self.retry(exc=e, countdown=60, max_retries=3)
+
+
+@shared_task(bind=True)
+def generate_metadata_task(self, clip_pk):
+    try:
+        clip = Clip.objects.get(pk=clip_pk)
+    except Clip.DoesNotExist:
+        return {'error': 'Clip not found'}
+
+    clip.status = 'meta_generating'
+    clip.save()
+
+    # build prompt from clip transcript_excerpt or parent moment
+    text_source = clip.moment.transcript_excerpt if clip.moment and clip.moment.transcript_excerpt else ''
+    if not text_source:
+        # fallback to video transcript path
+        tp = clip.video.metadata.get('transcript_path') if clip.video.metadata else None
+        if tp:
+            try:
+                with open(Path(tp) / 'transcript.txt', 'r', encoding='utf-8') as f:
+                    text_source = f.read()[:2000]
+            except Exception:
+                text_source = ''
+
+    if not text_source:
+        clip.metadata = clip.metadata or {}
+        clip.metadata['ai_error'] = 'no transcript available'
+        clip.save()
+        return {'error': 'no transcript available'}
+
+    # prepare prompt
+    lang = (clip.video.language or '').lower()
+    instruction = 'Réponds uniquement par un JSON avec les clés title, description, hashtags.' if lang == 'fr' else 'Respond only with a JSON object with keys title, description, hashtags.'
+    prompt = f"{instruction}\n\nTexte du moment:\n{text_source}\n\nRetour:" 
+
+    if not ANTHROPIC_AVAILABLE or not os.environ.get('ANTHROPIC_API_KEY') or os.environ.get('ANTHROPIC_API_KEY', '').startswith('sk-ant-...'):
+        fallback = build_fallback_metadata(text_source, clip.video.language)
+        clip.ai_title = fallback['title']
+        clip.ai_description = fallback['description']
+        clip.ai_hashtags = fallback['hashtags']
+        clip.status = 'done'
+        clip.metadata = clip.metadata or {}
+        clip.metadata['ai_fallback'] = 'local'
+        clip.save()
+        return {'status': 'metadata_generated', 'mode': 'fallback'}
+
+    try:
+        client = anthropic.Client(api_key=os.environ.get('ANTHROPIC_API_KEY'))
+        # try common method name, be permissive on returned field
+        try:
+            resp = client.completions.create(model='claude-2', prompt=prompt, max_tokens_to_sample=300)
+            completion = getattr(resp, 'completion', None) or resp.get('completion') if isinstance(resp, dict) else None
+        except Exception:
+            resp = client.create_completion(model='claude-2', prompt=prompt, max_tokens_to_sample=300)
+            completion = getattr(resp, 'completion', None) or resp.get('completion') if isinstance(resp, dict) else None
+
+        if not completion:
+            # try alternative fields
+            completion = str(resp)
+
+        # attempt to extract JSON from completion
+        import re
+        m = re.search(r'\{.*\}', completion, flags=re.S)
+        if not m:
+            raise ValueError('no JSON in completion')
+        json_text = m.group(0)
+        data = json.loads(json_text)
+
+        clip.ai_title = data.get('title', '')
+        clip.ai_description = data.get('description', '')
+        clip.ai_hashtags = data.get('hashtags', [])
+        clip.status = 'done'
+        clip.save()
+        return {'status': 'metadata_generated'}
+
+    except Exception as e:
+        logger.exception('generate_metadata failed for clip %s', clip_pk)
+        fallback = build_fallback_metadata(text_source, clip.video.language)
+        clip.ai_title = fallback['title']
+        clip.ai_description = fallback['description']
+        clip.ai_hashtags = fallback['hashtags']
+        clip.status = 'done'
+        clip.metadata = clip.metadata or {}
+        clip.metadata['ai_exception'] = str(e)
+        clip.metadata['ai_fallback'] = 'exception'
+        clip.save()
+        return {'status': 'metadata_generated', 'mode': 'fallback'}
+
+
+@shared_task(bind=True)
+def schedule_render_and_metadata(self, video_pk, render_mode='blur', speed=1.0, music_path=None, music_volume=0.5):
+    try:
+        clips = list(Clip.objects.filter(video__pk=video_pk))
+        if not clips:
+            return {'error': 'no clips found'}
+
+        if not broker_is_available():
+            video = Video.objects.get(pk=video_pk)
+            for c in clips:
+                if check_cancel_requested(video, 'render'):
+                    return {'status': 'cancelled'}
+                render_vertical_task.apply(args=(c.pk, render_mode, speed, music_path, music_volume))
+                if check_cancel_requested(video, 'metadata'):
+                    return {'status': 'cancelled'}
+                generate_metadata_task.apply(args=(c.pk,))
+            video.status = 'done'
+            video.progress_percentage = 100
+            video.metadata = video.metadata or {}
+            video.metadata['current_step'] = 'render'
+            video.metadata['current_message'] = 'Rendu et metadata terminés'
+            video.save(update_fields=['status', 'progress_percentage', 'metadata', 'updated_at'])
+            return {'status': 'completed', 'clips': len(clips), 'mode': 'inline'}
+
+        jobs = []
+        for c in clips:
+            jobs.append(chain(render_vertical_task.si(c.pk, mode=render_mode, speed=speed, music_path=music_path, music_volume=music_volume), generate_metadata_task.si(c.pk)))
+
+        job_group = group(j for j in jobs)
+        job_group.apply_async()
+        return {'status': 'dispatched', 'clips': len(clips)}
+
+    except Exception as e:
+        logger.exception('schedule_render_and_metadata failed')
+        raise self.retry(exc=e, countdown=60, max_retries=3)
+
+
+@shared_task(bind=True)
+def full_pipeline_task(self, video_pk, options=None):
+    options = options or {}
+    try:
+        video = Video.objects.get(pk=video_pk)
+    except Video.DoesNotExist:
+        return {'error': 'Video not found'}
+
+    video.status = 'processing'
+    video.updated_at = timezone.now()
+    video.save()
+
+    if not broker_is_available():
+        steps = [
+            (download_video_task, (video_pk,)),
+            (transcribe_video_task, (video_pk, options.get('model_size', 'small'))),
+            (analyze_moments_task, (video_pk, options.get('window_size', 5), options.get('top_k', 5))),
+            (cut_clips_task, (video_pk, options.get('clip_count', 5), options.get('clip_duration', 30), options.get('speed', 1.0))),
+            (schedule_render_and_metadata, (video_pk, options.get('render_mode', 'blur'), options.get('speed', 1.0), options.get('music_path'), options.get('music_volume', 0.5))),
+        ]
+        for task, args in steps:
+            if check_cancel_requested(video, 'pipeline'):
+                return {'status': 'cancelled'}
+            result = task.apply(args=args).result
+            if isinstance(result, dict) and result.get('error'):
+                return result
+        video.status = 'done'
+        video.progress_percentage = 100
+        video.metadata = video.metadata or {}
+        video.metadata['current_step'] = 'pipeline'
+        video.metadata['current_message'] = 'Pipeline terminé'
+        video.save(update_fields=['status', 'progress_percentage', 'metadata', 'updated_at'])
+        return {'status': 'completed', 'mode': 'inline'}
+
+    # build chain: download -> transcribe -> analyze -> cut -> schedule render+metadata
+    ch = chain(
+        download_video_task.s(video_pk),
+        transcribe_video_task.si(video_pk, options.get('model_size', 'small')),
+        analyze_moments_task.si(video_pk, options.get('window_size', 5), options.get('top_k', 5)),
+        cut_clips_task.si(video_pk, options.get('clip_count', 5), options.get('clip_duration', 30), options.get('speed', 1.0)),
+        schedule_render_and_metadata.si(video_pk, options.get('render_mode', 'blur'), options.get('speed', 1.0), options.get('music_path'), options.get('music_volume', 0.5)),
+    )
+
+    res = ch.apply_async()
+    return {'status': 'started', 'task_id': res.id}

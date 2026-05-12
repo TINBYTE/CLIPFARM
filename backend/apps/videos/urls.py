@@ -1,0 +1,41 @@
+from django.urls import path
+from .views import (
+    VideoListCreateView,
+    VideoDetailView,
+    VideoPipelineView,
+    VideoStatusView,
+    VideoMomentsListView,
+    VideoClipsListView,
+    VideoDeleteView,
+    VideoStepActionView,
+    ClipDetailView,
+    ClipEditDetailView,
+    ClipEditBatchUpdateView,
+    ClipRegenerateView,
+    ClipDownloadView,
+    DashboardView,
+    VideoProgressView,
+    VideoCancelDownloadView,
+    VideoGenerateClipsView,
+)
+
+urlpatterns = [
+    path('', VideoListCreateView.as_view(), name='video-list-create'),
+    path('<uuid:pk>/', VideoDetailView.as_view(), name='video-detail'),
+    path('<uuid:pk>/delete/', VideoDeleteView.as_view(), name='video-delete'),
+    path('<uuid:pk>/pipeline/', VideoPipelineView.as_view(), name='video-pipeline'),
+    path('<uuid:pk>/steps/<str:step>/', VideoStepActionView.as_view(), name='video-step-action'),
+    path('<uuid:pk>/status/', VideoStatusView.as_view(), name='video-status'),
+    path('<uuid:pk>/moments/', VideoMomentsListView.as_view(), name='video-moments'),
+    path('<uuid:pk>/clips/', VideoClipsListView.as_view(), name='video-clips'),
+        path('<uuid:pk>/progress/', VideoProgressView.as_view(), name='video-progress'),
+        path('<uuid:pk>/cancel/', VideoCancelDownloadView.as_view(), name='video-cancel'),
+        path('<uuid:pk>/clips/generate/', VideoGenerateClipsView.as_view(), name='video-generate-clips'),
+    path('clips/<int:pk>/', ClipDetailView.as_view(), name='clip-detail'),
+    path('clips/<int:clip_id>/edit/', ClipEditDetailView.as_view(), name='clip-edit-detail'),
+    path('clips/<int:pk>/regenerate/', ClipRegenerateView.as_view(), name='clip-regenerate'),
+    path('clips/<int:pk>/download/', ClipDownloadView.as_view(), name='clip-download'),
+    path('<uuid:video_id>/clips/batch-edit/', ClipEditBatchUpdateView.as_view(), name='clip-edit-batch'),
+    path('dashboard/', DashboardView.as_view(), name='dashboard'),
+]
+

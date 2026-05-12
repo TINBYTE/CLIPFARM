@@ -1,0 +1,383 @@
+2026-04-27 08:57:15 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 08:57:15 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 08:57:15 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 08:57:15 | INFO     | URL : https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 08:57:15 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 08:57:16 | INFO     | [youtube] Extracting URL: https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 08:57:16 | INFO     | [youtube] lahWFM9Q96o: Downloading webpage
+2026-04-27 08:57:17 | WARNING  | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 08:57:17 | INFO     | [youtube] Sleeping 1 seconds ...
+2026-04-27 08:57:18 | INFO     | [youtube] lahWFM9Q96o: Downloading android vr player API JSON
+2026-04-27 08:57:18 | INFO     | [info] lahWFM9Q96o: Downloading 1 format(s): 399+140
+2026-04-27 08:57:18 | INFO     | Deleting existing file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 08:57:18 | INFO     | [info] Downloading video thumbnail 41 ...
+2026-04-27 08:57:19 | INFO     | [info] Video Thumbnail 41 does not exist
+2026-04-27 08:57:19 | INFO     | [info] Downloading video thumbnail 40 ...
+2026-04-27 08:57:19 | INFO     | [info] Video Thumbnail 40 does not exist
+2026-04-27 08:57:19 | INFO     | [info] Downloading video thumbnail 39 ...
+2026-04-27 08:57:19 | INFO     | [info] Video Thumbnail 39 does not exist
+2026-04-27 08:57:19 | INFO     | [info] Downloading video thumbnail 38 ...
+2026-04-27 08:57:19 | INFO     | [info] Video Thumbnail 38 does not exist
+2026-04-27 08:57:19 | INFO     | [info] Downloading video thumbnail 37 ...
+2026-04-27 08:57:19 | INFO     | [info] Writing video thumbnail 37 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 08:57:20 | INFO     | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.info.json
+2026-04-27 08:57:20 | INFO     | [download] Sleeping 2.58 seconds ...
+2026-04-27 08:57:22 | INFO     | [download] Resuming download at byte 106383207
+2026-04-27 08:57:22 | INFO     | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f399.mp4
+2026-04-27 08:57:33 | INFO     | [download] Download completed
+2026-04-27 08:57:33 | DEBUG    | Fichier téléchargé : Raw Soueelt_20260424_lahWFM9Q96o.f399.mp4
+2026-04-27 08:57:33 | INFO     | [download] Sleeping 2.43 seconds ...
+2026-04-27 08:57:35 | INFO     | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f140.m4a
+2026-04-27 08:57:42 | INFO     | [download] Download completed
+2026-04-27 08:57:42 | DEBUG    | Fichier téléchargé : Raw Soueelt_20260424_lahWFM9Q96o.f140.m4a
+2026-04-27 08:57:42 | INFO     | [Merger] Merging formats into "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.mp4"
+2026-04-27 08:57:43 | INFO     | Deleting original file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f399.mp4 (pass -k to keep)
+2026-04-27 08:57:43 | INFO     | Deleting original file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f140.m4a (pass -k to keep)
+2026-04-27 08:57:43 | INFO     | [VideoConvertor] Not converting media file "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.mp4"; already is in target format mp4
+2026-04-27 08:57:43 | INFO     | ✓ Téléchargement terminé : هولي..علاش طوطو كايكره فوريليز و كايكلاشيه ديما ؟
+2026-04-27 09:00:29 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 09:00:29 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 09:00:29 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 09:00:29 | INFO     | URL : https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:00:29 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 09:00:30 | DEBUG    | [youtube] Extracting URL: https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:00:30 | DEBUG    | [youtube] lahWFM9Q96o: Downloading webpage
+2026-04-27 09:00:31 | WARNING  | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 09:00:31 | DEBUG    | [youtube] Sleeping 1 seconds ...
+2026-04-27 09:00:32 | DEBUG    | [youtube] lahWFM9Q96o: Downloading android vr player API JSON
+2026-04-27 09:00:32 | DEBUG    | [info] lahWFM9Q96o: Downloading 1 format(s): 399+140
+2026-04-27 09:00:32 | DEBUG    | Deleting existing file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 09:00:32 | DEBUG    | [info] Downloading video thumbnail 41 ...
+2026-04-27 09:00:32 | DEBUG    | [info] Video Thumbnail 41 does not exist
+2026-04-27 09:00:32 | DEBUG    | [info] Downloading video thumbnail 40 ...
+2026-04-27 09:00:32 | DEBUG    | [info] Video Thumbnail 40 does not exist
+2026-04-27 09:00:32 | DEBUG    | [info] Downloading video thumbnail 39 ...
+2026-04-27 09:00:32 | DEBUG    | [info] Video Thumbnail 39 does not exist
+2026-04-27 09:00:32 | DEBUG    | [info] Downloading video thumbnail 38 ...
+2026-04-27 09:00:33 | DEBUG    | [info] Video Thumbnail 38 does not exist
+2026-04-27 09:00:33 | DEBUG    | [info] Downloading video thumbnail 37 ...
+2026-04-27 09:01:19 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 09:01:19 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 09:01:19 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 09:01:19 | INFO     | URL : https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:01:19 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 09:01:19 | DEBUG    | [youtube] Extracting URL: https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:01:19 | DEBUG    | [youtube] lahWFM9Q96o: Downloading webpage
+2026-04-27 09:01:20 | WARNING  | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 09:01:20 | DEBUG    | [youtube] Sleeping 1 seconds ...
+2026-04-27 09:01:21 | DEBUG    | [youtube] lahWFM9Q96o: Downloading android vr player API JSON
+2026-04-27 09:01:21 | DEBUG    | [info] lahWFM9Q96o: Downloading 1 format(s): 399+140
+2026-04-27 09:01:21 | DEBUG    | [info] Downloading video thumbnail 41 ...
+2026-04-27 09:01:22 | DEBUG    | [info] Video Thumbnail 41 does not exist
+2026-04-27 09:01:22 | DEBUG    | [info] Downloading video thumbnail 40 ...
+2026-04-27 09:01:22 | DEBUG    | [info] Video Thumbnail 40 does not exist
+2026-04-27 09:01:22 | DEBUG    | [info] Downloading video thumbnail 39 ...
+2026-04-27 09:01:22 | DEBUG    | [info] Video Thumbnail 39 does not exist
+2026-04-27 09:01:22 | DEBUG    | [info] Downloading video thumbnail 38 ...
+2026-04-27 09:01:22 | DEBUG    | [info] Video Thumbnail 38 does not exist
+2026-04-27 09:01:22 | DEBUG    | [info] Downloading video thumbnail 37 ...
+2026-04-27 09:01:22 | DEBUG    | [info] Writing video thumbnail 37 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 09:01:22 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.info.json
+2026-04-27 09:01:23 | DEBUG    | [download] C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.mp4 has already been downloaded
+2026-04-27 09:01:23 | DEBUG    | [VideoConvertor] Not converting media file "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.mp4"; already is in target format mp4
+2026-04-27 09:01:23 | INFO     | ✓ Téléchargement terminé : هولي..علاش طوطو كايكره فوريليز و كايكلاشيه ديما ؟
+2026-04-27 09:02:36 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 09:02:36 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 09:02:36 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 09:02:36 | INFO     | URL : https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:02:36 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 09:02:36 | DEBUG    | [youtube] Extracting URL: https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:02:36 | DEBUG    | [youtube] lahWFM9Q96o: Downloading webpage
+2026-04-27 09:02:38 | WARNING  | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 09:02:38 | DEBUG    | [youtube] Sleeping 1 seconds ...
+2026-04-27 09:02:39 | DEBUG    | [youtube] lahWFM9Q96o: Downloading android vr player API JSON
+2026-04-27 09:02:39 | DEBUG    | [info] lahWFM9Q96o: Downloading 1 format(s): 399+140
+2026-04-27 09:02:39 | DEBUG    | Deleting existing file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 09:02:39 | DEBUG    | [info] Downloading video thumbnail 41 ...
+2026-04-27 09:02:39 | DEBUG    | [info] Video Thumbnail 41 does not exist
+2026-04-27 09:02:39 | DEBUG    | [info] Downloading video thumbnail 40 ...
+2026-04-27 09:02:40 | DEBUG    | [info] Video Thumbnail 40 does not exist
+2026-04-27 09:02:40 | DEBUG    | [info] Downloading video thumbnail 39 ...
+2026-04-27 09:02:40 | DEBUG    | [info] Video Thumbnail 39 does not exist
+2026-04-27 09:02:40 | DEBUG    | [info] Downloading video thumbnail 38 ...
+2026-04-27 09:02:40 | DEBUG    | [info] Video Thumbnail 38 does not exist
+2026-04-27 09:02:40 | DEBUG    | [info] Downloading video thumbnail 37 ...
+2026-04-27 09:02:40 | DEBUG    | [info] Writing video thumbnail 37 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 09:02:40 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.info.json
+2026-04-27 09:02:40 | DEBUG    | [download] C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.mp4 has already been downloaded
+2026-04-27 09:02:40 | DEBUG    | [VideoConvertor] Not converting media file "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.mp4"; already is in target format mp4
+2026-04-27 09:02:40 | INFO     | ✓ Téléchargement terminé : هولي..علاش طوطو كايكره فوريليز و كايكلاشيه ديما ؟
+2026-04-27 09:02:59 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 09:02:59 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 09:02:59 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 09:02:59 | INFO     | URL : https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:02:59 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 09:02:59 | DEBUG    | [youtube] Extracting URL: https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:02:59 | DEBUG    | [youtube] lahWFM9Q96o: Downloading webpage
+2026-04-27 09:03:00 | WARNING  | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 09:03:00 | DEBUG    | [youtube] Sleeping 1 seconds ...
+2026-04-27 09:03:01 | DEBUG    | [youtube] lahWFM9Q96o: Downloading android vr player API JSON
+2026-04-27 09:03:02 | DEBUG    | [info] lahWFM9Q96o: Downloading 1 format(s): 399+140
+2026-04-27 09:03:02 | DEBUG    | [info] Downloading video thumbnail 41 ...
+2026-04-27 09:03:02 | DEBUG    | [info] Video Thumbnail 41 does not exist
+2026-04-27 09:03:02 | DEBUG    | [info] Downloading video thumbnail 40 ...
+2026-04-27 09:03:03 | DEBUG    | [info] Video Thumbnail 40 does not exist
+2026-04-27 09:03:03 | DEBUG    | [info] Downloading video thumbnail 39 ...
+2026-04-27 09:03:03 | DEBUG    | [info] Video Thumbnail 39 does not exist
+2026-04-27 09:03:03 | DEBUG    | [info] Downloading video thumbnail 38 ...
+2026-04-27 09:03:03 | DEBUG    | [info] Video Thumbnail 38 does not exist
+2026-04-27 09:03:03 | DEBUG    | [info] Downloading video thumbnail 37 ...
+2026-04-27 09:03:04 | DEBUG    | [info] Writing video thumbnail 37 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 09:03:04 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.info.json
+2026-04-27 09:03:04 | DEBUG    | [download] Sleeping 4.76 seconds ...
+2026-04-27 09:03:09 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f399.mp4
+2026-04-27 09:05:40 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 09:05:40 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 09:05:40 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 09:05:40 | INFO     | URL : https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:05:40 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 09:05:40 | DEBUG    | [youtube] Extracting URL: https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:05:40 | DEBUG    | [youtube] lahWFM9Q96o: Downloading webpage
+2026-04-27 09:05:41 | DEBUG    | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 09:05:41 | DEBUG    | [youtube] Sleeping 1 seconds ...
+2026-04-27 09:05:42 | DEBUG    | [youtube] lahWFM9Q96o: Downloading android vr player API JSON
+2026-04-27 09:05:43 | DEBUG    | [info] lahWFM9Q96o: Downloading 1 format(s): 399+140
+2026-04-27 09:05:43 | DEBUG    | [info] Downloading video thumbnail 41 ...
+2026-04-27 09:05:43 | DEBUG    | [info] Video Thumbnail 41 does not exist
+2026-04-27 09:05:43 | DEBUG    | [info] Downloading video thumbnail 40 ...
+2026-04-27 09:05:43 | DEBUG    | [info] Video Thumbnail 40 does not exist
+2026-04-27 09:05:43 | DEBUG    | [info] Downloading video thumbnail 39 ...
+2026-04-27 09:05:43 | DEBUG    | [info] Video Thumbnail 39 does not exist
+2026-04-27 09:05:43 | DEBUG    | [info] Downloading video thumbnail 38 ...
+2026-04-27 09:05:44 | DEBUG    | [info] Video Thumbnail 38 does not exist
+2026-04-27 09:05:44 | DEBUG    | [info] Downloading video thumbnail 37 ...
+2026-04-27 09:05:44 | DEBUG    | [info] Writing video thumbnail 37 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 09:05:44 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.info.json
+2026-04-27 09:05:44 | DEBUG    | [download] Sleeping 3.51 seconds ...
+2026-04-27 09:05:48 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f399.mp4
+2026-04-27 09:08:37 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 09:08:37 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 09:08:37 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 09:08:37 | INFO     | URL : https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:08:37 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 09:08:37 | DEBUG    | [youtube] Extracting URL: https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:08:37 | DEBUG    | [youtube] lahWFM9Q96o: Downloading webpage
+2026-04-27 09:08:38 | DEBUG    | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 09:08:38 | DEBUG    | [youtube] Sleeping 1 seconds ...
+2026-04-27 09:08:39 | DEBUG    | [youtube] lahWFM9Q96o: Downloading android vr player API JSON
+2026-04-27 09:08:40 | DEBUG    | [info] lahWFM9Q96o: Downloading 1 format(s): 399+140
+2026-04-27 09:08:40 | DEBUG    | Deleting existing file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 09:08:40 | DEBUG    | [info] Downloading video thumbnail 41 ...
+2026-04-27 09:08:40 | DEBUG    | [info] Video Thumbnail 41 does not exist
+2026-04-27 09:08:40 | DEBUG    | [info] Downloading video thumbnail 40 ...
+2026-04-27 09:08:40 | DEBUG    | [info] Video Thumbnail 40 does not exist
+2026-04-27 09:08:40 | DEBUG    | [info] Downloading video thumbnail 39 ...
+2026-04-27 09:08:41 | DEBUG    | [info] Video Thumbnail 39 does not exist
+2026-04-27 09:08:41 | DEBUG    | [info] Downloading video thumbnail 38 ...
+2026-04-27 09:08:41 | DEBUG    | [info] Video Thumbnail 38 does not exist
+2026-04-27 09:08:41 | DEBUG    | [info] Downloading video thumbnail 37 ...
+2026-04-27 09:08:41 | DEBUG    | [info] Writing video thumbnail 37 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 09:08:41 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.info.json
+2026-04-27 09:08:41 | DEBUG    | [download] Sleeping 4.13 seconds ...
+2026-04-27 09:08:45 | DEBUG    | [download] Resuming download at byte 85630516
+2026-04-27 09:08:46 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f399.mp4
+2026-04-27 09:09:14 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 09:09:14 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 09:09:14 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 09:09:14 | INFO     | URL : https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:09:14 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 09:09:14 | DEBUG    | [youtube] Extracting URL: https://www.youtube.com/watch?v=lahWFM9Q96o
+2026-04-27 09:09:14 | DEBUG    | [youtube] lahWFM9Q96o: Downloading webpage
+2026-04-27 09:09:19 | DEBUG    | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 09:09:19 | DEBUG    | [youtube] Sleeping 1 seconds ...
+2026-04-27 09:09:20 | DEBUG    | [youtube] lahWFM9Q96o: Downloading android vr player API JSON
+2026-04-27 09:09:20 | DEBUG    | [info] lahWFM9Q96o: Downloading 1 format(s): 399+140
+2026-04-27 09:09:20 | DEBUG    | [info] Downloading video thumbnail 41 ...
+2026-04-27 09:09:20 | DEBUG    | [info] Video Thumbnail 41 does not exist
+2026-04-27 09:09:20 | DEBUG    | [info] Downloading video thumbnail 40 ...
+2026-04-27 09:09:20 | DEBUG    | [info] Video Thumbnail 40 does not exist
+2026-04-27 09:09:20 | DEBUG    | [info] Downloading video thumbnail 39 ...
+2026-04-27 09:09:20 | DEBUG    | [info] Video Thumbnail 39 does not exist
+2026-04-27 09:09:20 | DEBUG    | [info] Downloading video thumbnail 38 ...
+2026-04-27 09:09:21 | DEBUG    | [info] Video Thumbnail 38 does not exist
+2026-04-27 09:09:21 | DEBUG    | [info] Downloading video thumbnail 37 ...
+2026-04-27 09:09:21 | DEBUG    | [info] Writing video thumbnail 37 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.webp
+2026-04-27 09:09:21 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.info.json
+2026-04-27 09:09:21 | DEBUG    | [download] Sleeping 1.45 seconds ...
+2026-04-27 09:09:23 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f399.mp4
+2026-04-27 09:10:25 | DEBUG    | [download] Download completed
+2026-04-27 09:10:25 | DEBUG    | [download] Sleeping 1.80 seconds ...
+2026-04-27 09:10:28 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f140.m4a
+2026-04-27 09:10:40 | DEBUG    | [download] Download completed
+2026-04-27 09:10:40 | DEBUG    | [Merger] Merging formats into "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.mp4"
+2026-04-27 09:10:41 | DEBUG    | Deleting original file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f399.mp4 (pass -k to keep)
+2026-04-27 09:10:41 | DEBUG    | Deleting original file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.f140.m4a (pass -k to keep)
+2026-04-27 09:10:41 | DEBUG    | [VideoConvertor] Not converting media file "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260424_lahWFM9Q96o.mp4"; already is in target format mp4
+2026-04-27 09:10:41 | INFO     | ✓ Téléchargement terminé : هولي..علاش طوطو كايكره فوريليز و كايكلاشيه ديما ؟
+2026-04-27 09:12:42 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 09:12:42 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 09:12:42 | INFO     | Plateforme détectée : KICK
+2026-04-27 09:12:42 | INFO     | URL : https://kick.com/ilyaselmaliki/videos/da6f45e0-3549-4972-925b-2f9683c432ce
+2026-04-27 09:12:42 | INFO     | Démarrage du téléchargement (best)…
+2026-04-27 09:12:43 | DEBUG    | [kick:vod] Extracting URL: https://kick.com/ilyaselmaliki/videos/da6f45e0-3549-4972-925b-2f9683c432ce
+2026-04-27 09:12:43 | DEBUG    | [kick:vod] da6f45e0-3549-4972-925b-2f9683c432ce: Downloading API JSON
+2026-04-27 09:12:43 | DEBUG    | [kick:vod] Sleeping 1 seconds ...
+2026-04-27 09:12:44 | DEBUG    | [kick:vod] da6f45e0-3549-4972-925b-2f9683c432ce: Downloading m3u8 information
+2026-04-27 09:12:45 | DEBUG    | [info] da6f45e0-3549-4972-925b-2f9683c432ce: Downloading 1 format(s): 1080p60
+2026-04-27 09:12:45 | DEBUG    | Deleting existing file C:\Users\rsica\documents\github\clipfarm\scripts\module1\downloads\kick\ilyaselmaliki_20260419_da6f45e0-3549-4972-925b-2f9683c432ce.jpg
+2026-04-27 09:12:45 | DEBUG    | [info] Downloading video thumbnail 0 ...
+2026-04-27 09:12:46 | DEBUG    | [info] Writing video thumbnail 0 to: C:\Users\rsica\documents\github\clipfarm\scripts\module1\downloads\kick\ilyaselmaliki_20260419_da6f45e0-3549-4972-925b-2f9683c432ce.jpg
+2026-04-27 09:12:47 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\documents\github\clipfarm\scripts\module1\downloads\kick\ilyaselmaliki_20260419_da6f45e0-3549-4972-925b-2f9683c432ce.info.json
+2026-04-27 09:12:47 | DEBUG    | [download] Sleeping 4.21 seconds ...
+2026-04-27 09:12:51 | DEBUG    | [hlsnative] Downloading m3u8 manifest
+2026-04-27 09:12:52 | DEBUG    | [hlsnative] Total fragments: 624
+2026-04-27 09:12:52 | DEBUG    | [download] Destination: C:\Users\rsica\documents\github\clipfarm\scripts\module1\downloads\kick\ilyaselmaliki_20260419_da6f45e0-3549-4972-925b-2f9683c432ce.mp4
+2026-04-27 21:26:11 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 21:26:11 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 21:26:11 | INFO     | Plateforme détectée : KICK
+2026-04-27 21:26:11 | INFO     | URL : https://kick.com/realsoueelt10/videos/86f041ac-6281-44f8-9550-38012bc4aff3
+2026-04-27 21:26:11 | INFO     | Démarrage du téléchargement (best)…
+2026-04-27 21:26:11 | DEBUG    | [kick:vod] Extracting URL: https://kick.com/realsoueelt10/videos/86f041ac-6281-44f8-9550-38012bc4aff3
+2026-04-27 21:26:11 | DEBUG    | [kick:vod] 86f041ac-6281-44f8-9550-38012bc4aff3: Downloading API JSON
+2026-04-27 21:26:12 | DEBUG    | [kick:vod] Sleeping 1 seconds ...
+2026-04-27 21:26:13 | DEBUG    | [kick:vod] 86f041ac-6281-44f8-9550-38012bc4aff3: Downloading m3u8 information
+2026-04-27 21:26:14 | DEBUG    | [info] 86f041ac-6281-44f8-9550-38012bc4aff3: Downloading 1 format(s): 720p
+2026-04-27 21:26:14 | DEBUG    | [info] Downloading video thumbnail 0 ...
+2026-04-27 21:26:15 | DEBUG    | [info] Writing video thumbnail 0 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\kick\REALSOUEELT10_20260427_86f041ac-6281-44f8-9550-38012bc4aff3.jpg
+2026-04-27 21:26:15 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\kick\REALSOUEELT10_20260427_86f041ac-6281-44f8-9550-38012bc4aff3.info.json
+2026-04-27 21:26:15 | DEBUG    | [download] Sleeping 1.84 seconds ...
+2026-04-27 21:26:17 | DEBUG    | [hlsnative] Downloading m3u8 manifest
+2026-04-27 21:26:18 | DEBUG    | [hlsnative] Total fragments: 105
+2026-04-27 21:26:18 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\kick\REALSOUEELT10_20260427_86f041ac-6281-44f8-9550-38012bc4aff3.mp4
+2026-04-27 21:26:31 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 21:26:31 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 21:26:31 | INFO     | Plateforme détectée : KICK
+2026-04-27 21:26:31 | INFO     | URL : https://kick.com/realsoueelt10/videos/86f041ac-6281-44f8-9550-38012bc4aff3
+2026-04-27 21:26:31 | INFO     | Démarrage du téléchargement (best)…
+2026-04-27 21:26:32 | DEBUG    | [kick:vod] Extracting URL: https://kick.com/realsoueelt10/videos/86f041ac-6281-44f8-9550-38012bc4aff3
+2026-04-27 21:26:32 | DEBUG    | [kick:vod] 86f041ac-6281-44f8-9550-38012bc4aff3: Downloading API JSON
+2026-04-27 21:26:32 | DEBUG    | [kick:vod] Sleeping 1 seconds ...
+2026-04-27 21:26:33 | DEBUG    | [kick:vod] 86f041ac-6281-44f8-9550-38012bc4aff3: Downloading m3u8 information
+2026-04-27 21:26:34 | DEBUG    | [info] 86f041ac-6281-44f8-9550-38012bc4aff3: Downloading 1 format(s): 720p
+2026-04-27 21:26:34 | DEBUG    | Deleting existing file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\kick\REALSOUEELT10_20260427_86f041ac-6281-44f8-9550-38012bc4aff3.jpg
+2026-04-27 21:26:34 | DEBUG    | [info] Downloading video thumbnail 0 ...
+2026-04-27 21:26:35 | DEBUG    | [info] Writing video thumbnail 0 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\kick\REALSOUEELT10_20260427_86f041ac-6281-44f8-9550-38012bc4aff3.jpg
+2026-04-27 21:26:36 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\kick\REALSOUEELT10_20260427_86f041ac-6281-44f8-9550-38012bc4aff3.info.json
+2026-04-27 21:26:36 | DEBUG    | [download] Sleeping 1.08 seconds ...
+2026-04-27 21:26:37 | DEBUG    | [hlsnative] Downloading m3u8 manifest
+2026-04-27 21:26:37 | DEBUG    | [hlsnative] Total fragments: 105
+2026-04-27 21:26:37 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\kick\REALSOUEELT10_20260427_86f041ac-6281-44f8-9550-38012bc4aff3.mp4
+2026-04-27 21:35:08 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 21:35:08 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 21:35:36 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 21:35:36 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick
+2026-04-27 21:46:21 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 21:46:21 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée
+2026-04-27 21:46:21 | INFO     | Plateforme détectée : INSTAGRAM
+2026-04-27 21:46:21 | INFO     | URL : https://www.instagram.com/reel/DXpNvEBjZbx/?igsh=anJ4cDM0NWw1YjFr
+2026-04-27 21:46:21 | INFO     | Démarrage du téléchargement (best)…
+2026-04-27 21:46:21 | DEBUG    | [Instagram] Extracting URL: https://www.instagram.com/reel/DXpNvEBjZbx/?igsh=anJ4cDM0NWw1YjFr
+2026-04-27 21:46:21 | DEBUG    | [Instagram] DXpNvEBjZbx: Setting up session
+2026-04-27 21:46:22 | DEBUG    | [Instagram] Sleeping 1 seconds ...
+2026-04-27 21:46:23 | DEBUG    | [Instagram] DXpNvEBjZbx: Downloading JSON metadata
+2026-04-27 21:46:23 | DEBUG    | [info] DXpNvEBjZbx: Downloading 1 format(s): dash-937317439292537v+dash-1192925409485677a
+2026-04-27 21:46:23 | DEBUG    | [info] Downloading video thumbnail 2 ...
+2026-04-27 21:46:23 | DEBUG    | [info] Writing video thumbnail 2 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.jpg
+2026-04-27 21:46:23 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.info.json
+2026-04-27 21:46:24 | DEBUG    | [download] Sleeping 3.64 seconds ...
+2026-04-27 21:46:28 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.fdash-937317439292537v.mp4
+2026-04-27 21:46:30 | DEBUG    | [download] Download completed
+2026-04-27 21:46:30 | DEBUG    | [download] Sleeping 1.48 seconds ...
+2026-04-27 21:46:32 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.fdash-1192925409485677a.m4a
+2026-04-27 21:46:32 | DEBUG    | [download] Download completed
+2026-04-27 21:46:32 | DEBUG    | [Merger] Merging formats into "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.mp4"
+2026-04-27 21:46:32 | DEBUG    | Deleting original file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.fdash-937317439292537v.mp4 (pass -k to keep)
+2026-04-27 21:46:32 | DEBUG    | Deleting original file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.fdash-1192925409485677a.m4a (pass -k to keep)
+2026-04-27 21:46:32 | DEBUG    | [VideoConvertor] Not converting media file "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.mp4"; already is in target format mp4
+2026-04-27 21:46:32 | INFO     | ✓ Téléchargement terminé : Video by hespress
+2026-04-27 21:48:31 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 21:48:31 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée
+2026-04-27 21:48:31 | INFO     | Plateforme détectée : INSTAGRAM
+2026-04-27 21:48:31 | INFO     | URL : https://www.instagram.com/reel/DXpNvEBjZbx/?igsh=anJ4cDM0NWw1YjFr
+2026-04-27 21:48:31 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 21:48:32 | DEBUG    | [Instagram] Extracting URL: https://www.instagram.com/reel/DXpNvEBjZbx/?igsh=anJ4cDM0NWw1YjFr
+2026-04-27 21:48:32 | DEBUG    | [Instagram] DXpNvEBjZbx: Setting up session
+2026-04-27 21:48:32 | DEBUG    | [Instagram] Sleeping 1 seconds ...
+2026-04-27 21:48:33 | DEBUG    | [Instagram] DXpNvEBjZbx: Downloading JSON metadata
+2026-04-27 21:48:34 | DEBUG    | [info] DXpNvEBjZbx: Downloading 1 format(s): 8
+2026-04-27 21:48:34 | DEBUG    | Deleting existing file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.jpg
+2026-04-27 21:48:34 | DEBUG    | [info] Downloading video thumbnail 2 ...
+2026-04-27 21:48:34 | DEBUG    | [info] Writing video thumbnail 2 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.jpg
+2026-04-27 21:48:35 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.info.json
+2026-04-27 21:48:35 | DEBUG    | [download] C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.mp4 has already been downloaded
+2026-04-27 21:48:35 | DEBUG    | [download] Download completed
+2026-04-27 21:48:35 | DEBUG    | [VideoConvertor] Not converting media file "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.mp4"; already is in target format mp4
+2026-04-27 21:48:35 | INFO     | ✓ Téléchargement terminé : Video by hespress
+2026-04-27 21:48:55 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 21:48:55 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée
+2026-04-27 21:48:55 | INFO     | Plateforme détectée : INSTAGRAM
+2026-04-27 21:48:55 | INFO     | URL : https://www.instagram.com/reel/DXpNvEBjZbx/?igsh=anJ4cDM0NWw1YjFr
+2026-04-27 21:48:55 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 21:48:55 | DEBUG    | [Instagram] Extracting URL: https://www.instagram.com/reel/DXpNvEBjZbx/?igsh=anJ4cDM0NWw1YjFr
+2026-04-27 21:48:55 | DEBUG    | [Instagram] DXpNvEBjZbx: Setting up session
+2026-04-27 21:48:56 | DEBUG    | [Instagram] Sleeping 1 seconds ...
+2026-04-27 21:48:57 | DEBUG    | [Instagram] DXpNvEBjZbx: Downloading JSON metadata
+2026-04-27 21:48:58 | DEBUG    | [info] DXpNvEBjZbx: Downloading 1 format(s): 8
+2026-04-27 21:48:58 | DEBUG    | [info] Downloading video thumbnail 2 ...
+2026-04-27 21:48:58 | DEBUG    | [info] Writing video thumbnail 2 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.jpg
+2026-04-27 21:48:58 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.info.json
+2026-04-27 21:48:58 | DEBUG    | [download] Sleeping 2.52 seconds ...
+2026-04-27 21:49:01 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.mp4
+2026-04-27 21:49:02 | DEBUG    | [download] Download completed
+2026-04-27 21:49:02 | DEBUG    | [VideoConvertor] Not converting media file "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\instagram\Hespress - هسبريس_20260427_DXpNvEBjZbx.mp4"; already is in target format mp4
+2026-04-27 21:49:02 | INFO     | ✓ Téléchargement terminé : Video by hespress
+2026-04-27 22:14:47 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 22:14:47 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée
+2026-04-27 22:14:47 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 22:14:47 | INFO     | URL : https://www.youtube.com/watch?v=CtaBU_w0rU0
+2026-04-27 22:14:47 | INFO     | Démarrage du téléchargement (1080p)…
+2026-04-27 22:14:48 | DEBUG    | [youtube] Extracting URL: https://www.youtube.com/watch?v=CtaBU_w0rU0
+2026-04-27 22:14:48 | DEBUG    | [youtube] CtaBU_w0rU0: Downloading webpage
+2026-04-27 22:14:49 | DEBUG    | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 22:14:49 | DEBUG    | [youtube] Sleeping 1 seconds ...
+2026-04-27 22:14:50 | DEBUG    | [youtube] CtaBU_w0rU0: Downloading android vr player API JSON
+2026-04-27 22:14:51 | DEBUG    | [info] CtaBU_w0rU0: Downloading subtitles: fr, en
+2026-04-27 22:14:51 | DEBUG    | [info] CtaBU_w0rU0: Downloading 1 format(s): 399+140
+2026-04-27 22:14:51 | DEBUG    | [info] Writing video subtitles to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.fr.vtt
+2026-04-27 22:14:51 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.fr.vtt
+2026-04-27 22:14:51 | DEBUG    | [download] Download completed
+2026-04-27 22:14:51 | DEBUG    | [info] Writing video subtitles to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.en.vtt
+2026-04-27 22:14:52 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.en.vtt
+2026-04-27 22:14:52 | DEBUG    | [download] Download completed
+2026-04-27 22:14:52 | DEBUG    | [info] Downloading video thumbnail 41 ...
+2026-04-27 22:14:53 | DEBUG    | [info] Writing video thumbnail 41 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.webp
+2026-04-27 22:14:53 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.info.json
+2026-04-27 22:14:54 | DEBUG    | [download] Sleeping 1.37 seconds ...
+2026-04-27 22:14:57 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.f399.mp4
+2026-04-27 22:15:06 | DEBUG    | [download] Download completed
+2026-04-27 22:15:06 | DEBUG    | [download] Sleeping 2.85 seconds ...
+2026-04-27 22:15:09 | DEBUG    | [download] Destination: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.f140.m4a
+2026-04-27 22:15:11 | DEBUG    | [download] Download completed
+2026-04-27 22:15:11 | DEBUG    | [Merger] Merging formats into "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.mp4"
+2026-04-27 22:15:12 | DEBUG    | Deleting original file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.f140.m4a (pass -k to keep)
+2026-04-27 22:15:12 | DEBUG    | Deleting original file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.f399.mp4 (pass -k to keep)
+2026-04-27 22:15:12 | DEBUG    | [VideoConvertor] Not converting media file "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.mp4"; already is in target format mp4
+2026-04-27 22:15:12 | INFO     | ✓ Téléchargement terminé : سيمو سدراتي و مامبافيت خاص يوقفو عند حدهم
+2026-04-27 22:24:29 | INFO     | 🍪 Cookies chargés : cookies.txt
+2026-04-27 22:24:29 | INFO     | ✓ curl_cffi OK — impersonation Chrome-110 activée
+2026-04-27 22:24:29 | INFO     | Plateforme détectée : YOUTUBE
+2026-04-27 22:24:29 | INFO     | URL : https://www.youtube.com/watch?v=CtaBU_w0rU0
+2026-04-27 22:24:29 | INFO     | Démarrage du téléchargement (720p)…
+2026-04-27 22:24:30 | DEBUG    | [youtube] Extracting URL: https://www.youtube.com/watch?v=CtaBU_w0rU0
+2026-04-27 22:24:30 | DEBUG    | [youtube] CtaBU_w0rU0: Downloading webpage
+2026-04-27 22:24:33 | DEBUG    | [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one
+2026-04-27 22:24:33 | DEBUG    | [youtube] Sleeping 1 seconds ...
+2026-04-27 22:24:34 | DEBUG    | [youtube] CtaBU_w0rU0: Downloading android vr player API JSON
+2026-04-27 22:24:34 | DEBUG    | [info] CtaBU_w0rU0: Downloading 1 format(s): 398+140
+2026-04-27 22:24:34 | DEBUG    | Deleting existing file C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.webp
+2026-04-27 22:24:34 | DEBUG    | [info] Downloading video thumbnail 41 ...
+2026-04-27 22:24:34 | DEBUG    | [info] Writing video thumbnail 41 to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.webp
+2026-04-27 22:24:34 | DEBUG    | [info] Writing video metadata as JSON to: C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.info.json
+2026-04-27 22:24:34 | DEBUG    | [download] C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.mp4 has already been downloaded
+2026-04-27 22:24:35 | DEBUG    | [VideoConvertor] Not converting media file "C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE1\downloads\youtube\Raw Soueelt_20260427_CtaBU_w0rU0.mp4"; already is in target format mp4
+2026-04-27 22:24:35 | INFO     | ✓ Téléchargement terminé : سيمو سدراتي و مامبافيت خاص يوقفو عند حدهم

@@ -30,10 +30,47 @@ module_1_download/
 │   └── logger.py            ← Logger console + fichier
 ├── downloads/              ← Vidéos téléchargées (créé automatiquement)
 │   ├── youtube/
+│   │   ├── CtaBU_w0rU0/         ← CHAQUE VIDÉO DANS SON DOSSIER
+│   │   │   ├── Video Title_CtaBU_w0rU0.mp4          ← VIDÉO PRINCIPALE
+│   │   │   ├── Video Title_CtaBU_w0rU0.info.json    ← Métadonnées yt-dlp
+│   │   │   ├── Video Title_CtaBU_w0rU0.jpg          ← Thumbnail
+│   │   │   ├── Video Title_CtaBU_w0rU0.fr.vtt       ← Sous-titres FR
+│   │   │   ├── Video Title_CtaBU_w0rU0.en.vtt       ← Sous-titres EN
+│   │   │   └── metadata.json                         ← Métadonnées consolidées (pour MODULE2)
+│   │   │
+│   │   └── DXpNvEBjZbx/         ← AUTRE VIDÉO
+│   │       ├── Another Video_DXpNvEBjZbx.mp4
+│   │       ├── Another Video_DXpNvEBjZbx.info.json
+│   │       ├── Another Video_DXpNvEBjZbx.jpg
+│   │       ├── Another Video_DXpNvEBjZbx.fr.vtt
+│   │       ├── Another Video_DXpNvEBjZbx.en.vtt
+│   │       └── metadata.json
+│   │
 │   ├── twitch/
-│   └── kick/
+│   │   └── 123456789/
+│   │       ├── Stream Title_123456789.mp4
+│   │       ├── Stream Title_123456789.info.json
+│   │       ├── Stream Title_123456789.jpg
+│   │       └── metadata.json
+│   │
+│   ├── instagram/
+│   │   └── AB12CD34EF/
+│   │       ├── Post Title_AB12CD34EF.mp4
+│   │       ├── Post Title_AB12CD34EF.info.json
+│   │       ├── Post Title_AB12CD34EF.jpg
+│   │       └── metadata.json
+│   │
+│   └── [autres platefomes]/
+│
 └── logs/                   ← Logs et rapports (créé automatiquement)
 ```
+
+### Convención de nombres de archivos
+- **Fichier vidéo**: `{Titre}_{VideoID}.mp4`
+- **Métadonnées yt-dlp**: `{Titre}_{VideoID}.info.json`
+- **Thumbnail**: `{Titre}_{VideoID}.jpg`
+- **Sous-titres**: `{Titre}_{VideoID}.{LANG}.vtt` (fr, en, etc.)
+- **Métadonnées JSON**: `metadata.json` (archivo de referencia estandarizado para MODULE2)
 
 ## Utilisation
 
@@ -101,6 +138,39 @@ results = batch.run([
 ])
 batch.save_report(results)
 ```
+
+## Intégration avec MODULE2
+
+MODULE2 utilise automatiquement les fichiers produits par MODULE1 pour la transcription et la détection de moments clés.
+
+### Structure de détection par MODULE2
+
+Pour chaque vidéo téléchargée dans `downloads/platform/video_id/`, MODULE2 détectera automatiquement:
+
+```bash
+# Cherche le fichier vidéo principal (*.mp4)
+python main.py moments --video "downloads/youtube/CtaBU_w0rU0/Video_Title_CtaBU_w0rU0.mp4"
+
+# OU Utilise les sous-titres existants (*.vtt)
+python main.py moments --subtitles "downloads/youtube/CtaBU_w0rU0/Video_Title_CtaBU_w0rU0.fr.vtt"
+
+# Voir metadata.json pour les infos complètes
+cat "downloads/youtube/CtaBU_w0rU0/metadata.json"
+```
+
+### Recommandations
+
+1. **Habilitez les sous-titres** pour les vidéos YouTube (plus rapide que Whisper)
+   - Modifiez `config.py`: `"write_subtitles": True` pour YouTube
+   
+2. **Les fichiers sont organisés par video_id**
+   - Facile à référencer et automatiser
+   - Chaque vidéo isolée = aucun mélange de fichiers
+   
+3. **metadata.json contient tout ce qu'il faut**
+   - Titre, durée, description, tags
+   - URL origina
+   - ID vidéo (pour les références entre modules)
 
 ## Fichiers de sortie
 

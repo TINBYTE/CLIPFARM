@@ -1,0 +1,3 @@
+# ffmpeg doit etre installe sur le systeme.
+# Ce module utilise uniquement la librairie standard Python.
+

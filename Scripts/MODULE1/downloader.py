@@ -1,9 +1,10 @@
 """
 downloader.py
 Classe principale de téléchargement multi-plateforme.
-Gère YouTube, Twitch et Kick via yt-dlp.
+Gère YouTube, Twitch, Kick, Instagram, Facebook, TikTok via yt-dlp.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -23,15 +24,17 @@ from config import (
     MAX_RETRIES,
     SLEEP_BETWEEN_DL,
     COOKIES_FILE,
+    PLATFORMS_NEED_IMPERSONATE,
 )
 from utils.platform_detector import detect_platform, normalize_url
 from utils.logger import get_logger, YtdlpLogger
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Impersonation target pour Kick
+# Impersonation (requis pour Kick, Instagram, Facebook, TikTok)
+# Chrome-110 Windows-10 est disponible avec curl_cffi 0.10+
 # ─────────────────────────────────────────────────────────────────────────────
-KICK_IMPERSONATE_TARGET = ImpersonateTarget("chrome", "110", "windows", "10")
+IMPERSONATE_TARGET = ImpersonateTarget("chrome", "110", "windows", "10")
 
 
 def _curl_cffi_available() -> bool:
@@ -49,8 +52,9 @@ CURL_CFFI_OK = _curl_cffi_available()
 # Barre de progression horizontale
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _print_progress(filename: str, percent: float, speed: str, eta: str, downloaded: str, total: str):
-    """Affiche/met à jour la barre sur une seule ligne."""
+def _print_progress(filename: str, percent: float, speed: str, eta: str,
+                    downloaded: str, total: str):
+    """Affiche/met à jour la barre sur une seule ligne (écrase avec \\033[2K\\r)."""
     bar_width = 25
     filled = int(bar_width * percent / 100)
     bar = "█" * filled + "░" * (bar_width - filled)
@@ -62,15 +66,23 @@ def _print_progress(filename: str, percent: float, speed: str, eta: str, downloa
     size_info = f"{downloaded}/{total}" if total and total != "?" else downloaded
 
     line = (
-        f"\r  [{bar}] {percent:5.1f}%"
+        f"  [{bar}] {percent:5.1f}%"
         f"  {speed:>12}"
         f"  ETA {eta:>5}"
         f"  {size_info:>20}"
         f"  {name}"
     )
-    # \033[2K efface la ligne entière, \r revient au début (compatible Git Bash)
-    sys.stdout.write(f"\033[2K\r{line}")
+    # Clear previous content by overwriting the line and padding with spaces
+    # This avoids relying on ANSI sequences which may not be honoured in all terminals.
+    try:
+        # Write carriage return + line, then pad to fully clear old content
+        pad = " " * max(0, _print_progress._last_len - len(line))
+    except AttributeError:
+        pad = ""
+
+    sys.stdout.write(f"\r{line}{pad}")
     sys.stdout.flush()
+    _print_progress._last_len = len(line)
 
 
 def _print_progress_done(filename: str, total: str = ""):
@@ -80,10 +92,16 @@ def _print_progress_done(filename: str, total: str = ""):
     if len(name) > 35:
         name = name[:32] + "…"
     size_str = f"  {total:>20}" if total else ""
-    sys.stdout.write(
-        f"\033[2K\r  [{bar}] 100.0%  {'✓ terminé':>12}  {'':>5}{size_str}  {name}\n"
-    )
+    final_line = f"  [{bar}] 100.0%  {'✓ terminé':>12}  {'':>5}{size_str}  {name}"
+    # Ensure we overwrite previous progress line and move to next line
+    try:
+        pad = " " * max(0, _print_progress._last_len - len(final_line))
+    except AttributeError:
+        pad = ""
+    sys.stdout.write(f"\r{final_line}{pad}\n")
     sys.stdout.flush()
+    # reset last length
+    _print_progress._last_len = 0
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -92,8 +110,8 @@ def _print_progress_done(filename: str, total: str = ""):
 
 class _SilentYtdlpLogger:
     """
-    Redirige tous les messages yt-dlp vers le logger fichier UNIQUEMENT.
-    Évite que les '[download] Sleeping…' s'incrustent dans la barre de progression.
+    Redirige les messages yt-dlp vers le fichier log uniquement.
+    Évite que les '[download] Sleeping…' cassent la barre de progression.
     """
     def __init__(self, file_logger):
         self._log = file_logger
@@ -102,25 +120,26 @@ class _SilentYtdlpLogger:
         self._log.debug(msg)
 
     def info(self, msg: str):
-        # Filtre les messages de progression natifs de yt-dlp (fichier uniquement)
-        if any(x in msg for x in ("[download]", "[info]", "[Merger]", "[VideoConvertor]",
-                                   "[youtube]", "[kick]", "[ffmpeg]",
-                                   "Deleting", "Resuming", "Destination")):
+        _noisy_prefixes = (
+            "[download]", "[info]", "[Merger]", "[VideoConvertor]",
+            "[youtube]", "[kick]", "[instagram]", "[facebook]", "[tiktok]",
+            "[ffmpeg]", "Deleting", "Resuming", "Destination",
+        )
+        if any(x in msg for x in _noisy_prefixes):
             self._log.debug(msg)
         else:
             self._log.info(msg)
 
     def warning(self, msg: str):
         # Ces warnings récurrents vont seulement dans le fichier log
-        _noisy = ("No supported JavaScript", "impersonation", "ffmpeg")
+        _noisy = ("No supported JavaScript", "impersonation", "ffmpeg", "impersonate")
         if any(x in msg for x in _noisy):
             self._log.debug(msg)
         else:
             self._log.warning(msg)
 
     def error(self, msg: str):
-        # Affiche les vraies erreurs même pendant la progression
-        sys.stdout.write("\n")  # Saute la ligne de barre
+        sys.stdout.write("\n")
         self._log.error(msg)
 
 
@@ -175,20 +194,20 @@ def _build_ydl_opts(
                 "Chrome/110.0.0.0 Safari/537.36"
             ),
         },
-        # Logger silencieux : tout va dans le fichier, pas le terminal
         "logger": silent_logger,
         "progress_hooks": [],
-        # Désactive la progression interne yt-dlp (on gère la nôtre)
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
     }
 
+    # ── Cookies ──────────────────────────────────────────────────────
     if COOKIES_FILE and COOKIES_FILE.exists():
         opts["cookiefile"] = str(COOKIES_FILE)
 
-    if platform == "kick" and CURL_CFFI_OK:
-        opts["impersonate"] = KICK_IMPERSONATE_TARGET
+    # ── Impersonation Chrome (Kick, Instagram, Facebook, TikTok) ─────
+    if platform in PLATFORMS_NEED_IMPERSONATE and CURL_CFFI_OK:
+        opts["impersonate"] = IMPERSONATE_TARGET
 
     return opts
 
@@ -198,24 +217,22 @@ def _build_ydl_opts(
 # ─────────────────────────────────────────────────────────────────────────────
 
 class VideoDownloader:
-    """Téléchargeur multi-plateforme (YouTube, Twitch, Kick)."""
+    """Téléchargeur multi-plateforme (YouTube, Twitch, Kick, Instagram, Facebook, TikTok)."""
 
     def __init__(self, output_dir=None):
         self.output_dir = Path(output_dir) if output_dir else DOWNLOAD_DIR
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.logger = get_logger("clip_farming.downloader", LOG_DIR)
-        # Logger terminal pour les messages importants
         self._ytdlp_logger = YtdlpLogger(self.logger)
-        # Logger silencieux pour yt-dlp (fichier uniquement pendant le dl)
         self._silent_logger = _SilentYtdlpLogger(self.logger)
 
         if COOKIES_FILE and COOKIES_FILE.exists():
             self.logger.info(f"🍪 Cookies chargés : {COOKIES_FILE.name}")
 
         if CURL_CFFI_OK:
-            self.logger.info("✓ curl_cffi OK — impersonation Chrome-110 activée pour Kick")
+            self.logger.info("✓ curl_cffi OK — impersonation Chrome-110 activée")
         else:
-            self.logger.warning("⚠ curl_cffi non fonctionnel — Kick risque de retourner 403.")
+            self.logger.warning("⚠ curl_cffi non fonctionnel — Kick/Instagram/Facebook risquent de retourner 403.")
 
     def download(self, url: str, quality=None, output_subdir=None) -> dict:
         url = normalize_url(url)
@@ -224,13 +241,37 @@ class VideoDownloader:
         if platform == "unknown":
             raise ValueError(
                 f"Plateforme non reconnue : {url}\n"
-                "Plateformes supportées : YouTube, Twitch, Kick"
+                "Plateformes supportées : YouTube, Twitch, Kick, Instagram, Facebook, TikTok"
             )
 
         self.logger.info(f"Plateforme détectée : {platform.upper()}")
         self.logger.info(f"URL : {url}")
 
-        dest_dir = self.output_dir / (output_subdir or platform)
+        # Récupère le video_id avant le téléchargement
+        # pour créer un dossier séparé pour chaque vidéo
+        try:
+            pre_info_opts = {
+                "logger": self._ytdlp_logger,
+                "quiet": True,
+                "no_warnings": True,
+                "skip_download": True,
+            }
+            if COOKIES_FILE and COOKIES_FILE.exists():
+                pre_info_opts["cookiefile"] = str(COOKIES_FILE)
+            if platform in PLATFORMS_NEED_IMPERSONATE and CURL_CFFI_OK:
+                pre_info_opts["impersonate"] = IMPERSONATE_TARGET
+
+            with yt_dlp.YoutubeDL(pre_info_opts) as ydl:
+                pre_info = ydl.extract_info(url, download=False)
+            
+            video_id = pre_info.get("id", "unknown")
+        except Exception as e:
+            self.logger.warning(f"Impossible de récupérer le video_id : {e}")
+            video_id = "unknown"
+
+        # Crée un dossier par vidéo : downloads/platform/video_id/
+        platform_dir = self.output_dir / (output_subdir or platform)
+        dest_dir = platform_dir / video_id
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         plat_cfg = PLATFORM_CONFIG.get(platform, {})
@@ -250,6 +291,7 @@ class VideoDownloader:
         ydl_opts["progress_hooks"].append(self._make_progress_hook(downloaded_files))
 
         try:
+            self.logger.info(f"Dossier vidéo : {dest_dir.name}/")
             self.logger.info(f"Démarrage du téléchargement ({final_quality})…")
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=True)
@@ -268,18 +310,26 @@ class VideoDownloader:
             metadata = self._extract_metadata(info)
             self.logger.info(f"✓ Téléchargement terminé : {metadata.get('title', 'N/A')}")
 
-            # Si le hook n'a rien collecté (fichier déjà existant / skippé),
-            # on récupère les fichiers via le champ "requested_downloads" de yt-dlp
-            # ou en cherchant le fichier final par son ID dans le dossier.
+            # Fallback si le hook n'a rien collecté (fichier déjà existant)
             if not downloaded_files:
-                video_id = metadata.get("id", "")
-                if video_id:
-                    found = list(dest_dir.glob(f"*{video_id}*"))
-                    # Exclut les fichiers .json et .webp (métadonnées)
+                extracted_id = metadata.get("id", "")
+                if extracted_id:
+                    found = list(dest_dir.glob(f"*{extracted_id}*"))
                     downloaded_files = [
                         str(f) for f in found
                         if f.suffix not in (".json", ".webp", ".vtt")
                     ]
+
+            # Sauvegarde un fichier metadata.json standardisé pour MODULE2
+            metadata_file = dest_dir / "metadata.json"
+            try:
+                metadata_file.write_text(
+                    json.dumps(metadata, ensure_ascii=False, indent=2),
+                    encoding="utf-8"
+                )
+                self.logger.debug(f"✓ Métadonnées sauvegardées : {metadata_file.name}")
+            except Exception as e:
+                self.logger.warning(f"⚠ Impossible de sauvegarder metadata.json : {e}")
 
             return {
                 "status": "success",
@@ -317,8 +367,8 @@ class VideoDownloader:
         if COOKIES_FILE and COOKIES_FILE.exists():
             ydl_opts["cookiefile"] = str(COOKIES_FILE)
 
-        if platform == "kick" and CURL_CFFI_OK:
-            ydl_opts["impersonate"] = KICK_IMPERSONATE_TARGET
+        if platform in PLATFORMS_NEED_IMPERSONATE and CURL_CFFI_OK:
+            ydl_opts["impersonate"] = IMPERSONATE_TARGET
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -345,11 +395,7 @@ class VideoDownloader:
 
     @staticmethod
     def _make_progress_hook(files_list: list):
-        """
-        Hook de progression qui :
-        - Met à jour la barre horizontale sur une seule ligne
-        - Collecte les fichiers téléchargés
-        """
+        # Keep minimal output: update a single terminal line for progress.
         current_file = {"name": "", "started": False}
 
         def hook(d: dict):
@@ -357,18 +403,8 @@ class VideoDownloader:
             filename = d.get("filename", "")
 
             if status == "downloading":
-                # Nouveau fichier → affiche son nom sur une ligne dédiée
-                if filename != current_file["name"]:
-                    if current_file["started"]:
-                        sys.stdout.write("\n")
-                    name = Path(filename).name
-                    sys.stdout.write(f"\n  ↓ {name}\n")
-                    sys.stdout.flush()
-                    current_file["name"] = filename
-                    current_file["started"] = True
-
-                # Calcul du pourcentage depuis les bytes bruts
-                # (plus fiable que _percent_str qui reste à 0% en cas de resume)
+                # Do not print extra newlines or filename headers; rely on _print_progress
+                # to overwrite the same terminal line using \r and clear-sequence.
                 downloaded_bytes = d.get("downloaded_bytes") or 0
                 total_bytes = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 if total_bytes > 0:
@@ -388,6 +424,11 @@ class VideoDownloader:
                     total=d.get("_total_bytes_str") or d.get("_total_bytes_estimate_str", "?"),
                 )
 
+                # remember we've started downloading this file (no extra prints)
+                if filename != current_file["name"]:
+                    current_file["name"] = filename
+                    current_file["started"] = True
+
             elif status == "finished":
                 total = d.get("_total_bytes_str") or d.get("_total_bytes_estimate_str", "")
                 _print_progress_done(filename, total)
@@ -397,6 +438,7 @@ class VideoDownloader:
                     files_list.append(filename)
 
             elif status == "error":
+                # Print a single newline to avoid breaking the progress bar layout
                 sys.stdout.write("\n")
                 sys.stdout.flush()
 

@@ -1,0 +1,11 @@
+# Module 1 — Téléchargement
+# Installer avec : pip install -r requirements.txt
+
+yt-dlp>=2024.1.0
+requests>=2.31.0
+curl_cffi>=0.10.0
+
+# ffmpeg doit être installé séparément sur le système :
+# Ubuntu/Debian : sudo apt install ffmpeg
+# macOS         : brew install ffmpeg
+# Windows       : https://ffmpeg.org/download.html

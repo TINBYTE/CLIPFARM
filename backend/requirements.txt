@@ -1,0 +1,18 @@
+Django>=4.2
+djangorestframework
+psycopg2-binary
+celery[redis]
+django-cors-headers
+python-dotenv
+yt-dlp
+faster-whisper
+spacy>=3.8.0
+fr-core-news-sm @ https://github.com/explosion/spacy-models/releases/download/fr_core_news_sm-3.8.0/fr_core_news_sm-3.8.0-py3-none-any.whl
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+ffmpeg-python
+imageio-ffmpeg
+opencv-python-headless
+anthropic
+gunicorn
+webvtt-py
+typing_extensions>=4.14.1

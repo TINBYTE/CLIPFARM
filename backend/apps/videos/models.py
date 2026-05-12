@@ -1,0 +1,175 @@
+import uuid
+from django.db import models
+from django.utils import timezone
+
+
+class Video(models.Model):
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('downloading', 'Downloading'),
+        ('downloaded', 'Downloaded'),
+        ('processing', 'Processing'),
+        ('done', 'Done'),
+        ('error', 'Error'),
+        ('cancelled', 'Cancelled'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source_url = models.URLField(max_length=1024)
+    title = models.CharField(max_length=1024, blank=True)
+    video_id = models.CharField(max_length=255, blank=True)
+    platform = models.CharField(max_length=50, blank=True)
+    language = models.CharField(max_length=10, blank=True)
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='pending')
+    metadata = models.JSONField(null=True, blank=True)
+    downloads_path = models.CharField(max_length=2048, blank=True)
+    is_playlist = models.BooleanField(default=False)
+    playlist_size = models.IntegerField(default=1)
+    progress_percentage = models.IntegerField(default=0)
+    celery_task_id = models.CharField(max_length=255, blank=True)
+    downloaded_count = models.IntegerField(default=0)
+    cancel_requested = models.BooleanField(default=False)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.title or self.source_url} ({self.id})"
+
+
+class Segment(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    video = models.ForeignKey(Video, related_name='segments', on_delete=models.CASCADE)
+    start = models.FloatField()
+    end = models.FloatField()
+    text = models.TextField()
+    language = models.CharField(max_length=32, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        indexes = [models.Index(fields=['video', 'start'])]
+
+    def __str__(self):
+        return f"Segment {self.video_id if hasattr(self, 'video_id') else self.video.pk} [{self.start}-{self.end}]"
+
+
+class Moment(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    video = models.ForeignKey(Video, related_name='moments', on_delete=models.CASCADE)
+    rank = models.IntegerField(default=0)
+    score = models.FloatField(default=0.0)
+    start_time = models.FloatField()
+    end_time = models.FloatField()
+    transcript_excerpt = models.TextField(blank=True)
+    summary = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"Moment {self.pk} ({self.start_time}-{self.end_time})"
+
+
+class Clip(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    video = models.ForeignKey(Video, related_name='clips', on_delete=models.CASCADE)
+    moment = models.ForeignKey(Moment, related_name='clips', on_delete=models.SET_NULL, null=True, blank=True)
+    file_path = models.CharField(max_length=2048, blank=True)
+    status = models.CharField(max_length=32, default='pending')
+    metadata = models.JSONField(null=True, blank=True)
+    rendered_at = models.DateTimeField(null=True, blank=True)
+    ai_title = models.CharField(max_length=256, blank=True)
+    ai_description = models.TextField(blank=True)
+    ai_hashtags = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"Clip {self.pk} for video {self.video_id if hasattr(self, 'video_id') else self.video.pk}"
+
+
+class ClipEdit(models.Model):
+    """Store editing settings (captions, title, logo, music, speed, mirror) for clips."""
+    id = models.BigAutoField(primary_key=True)
+    clip = models.OneToOneField(Clip, related_name='edit', on_delete=models.CASCADE)
+    
+    # Captions settings
+    captions_enabled = models.BooleanField(default=True)
+    captions_style = models.CharField(max_length=50, default='bold_bottom')
+    captions_font_size = models.IntegerField(default=48)
+    captions_color = models.CharField(max_length=7, default='#ffffff')
+    captions_bg_color = models.CharField(max_length=9, default='#000000')
+    captions_position_v = models.IntegerField(default=80)
+    
+    # Title settings
+    title_enabled = models.BooleanField(default=True)
+    title_text = models.CharField(max_length=80, blank=True)
+    title_font_size = models.IntegerField(default=32)
+    title_position_y = models.IntegerField(default=50)
+    title_color = models.CharField(max_length=7, default='#ffffff')
+    title_bg_color = models.CharField(max_length=9, default='#000000cc')
+    
+    # Logo settings
+    logo_enabled = models.BooleanField(default=False)
+    logo_path = models.CharField(max_length=2048, blank=True)
+    logo_position = models.CharField(max_length=20, default='top_right')
+    logo_size = models.IntegerField(default=80)
+    logo_opacity = models.FloatField(default=1.0)
+    
+    # Music settings
+    music_enabled = models.BooleanField(default=False)
+    music_path = models.CharField(max_length=2048, blank=True)
+    music_volume = models.FloatField(default=0.7)
+    music_fade_in = models.FloatField(default=0.5)
+    music_fade_out = models.FloatField(default=0.5)
+    
+    # Speed settings
+    speed_enabled = models.BooleanField(default=False)
+    speed_factor = models.FloatField(default=1.0)
+    
+    # Mirror settings
+    mirror_enabled = models.BooleanField(default=False)
+    mirror_direction = models.CharField(max_length=20, default='horizontal')
+    
+    # Render status
+    render_status = models.CharField(max_length=20, default='idle')  # idle, rendering, done
+    rendered_file = models.CharField(max_length=2048, blank=True)
+    rendered_at = models.DateTimeField(null=True, blank=True)
+    
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Clip Edit'
+        verbose_name_plural = 'Clip Edits'
+
+    def __str__(self):
+        return f"ClipEdit for Clip {self.clip_id}"
+
+    def to_dict(self):
+        """Convert to dictionary for serialization."""
+        return {
+            'captions_enabled': self.captions_enabled,
+            'captions_style': self.captions_style,
+            'captions_font_size': self.captions_font_size,
+            'captions_color': self.captions_color,
+            'captions_bg_color': self.captions_bg_color,
+            'captions_position_v': self.captions_position_v,
+            'title_enabled': self.title_enabled,
+            'title_text': self.title_text,
+            'title_font_size': self.title_font_size,
+            'title_position_y': self.title_position_y,
+            'title_color': self.title_color,
+            'title_bg_color': self.title_bg_color,
+            'logo_enabled': self.logo_enabled,
+            'logo_position': self.logo_position,
+            'logo_size': self.logo_size,
+            'logo_opacity': self.logo_opacity,
+            'music_enabled': self.music_enabled,
+            'music_volume': self.music_volume,
+            'music_fade_in': self.music_fade_in,
+            'music_fade_out': self.music_fade_out,
+            'speed_enabled': self.speed_enabled,
+            'speed_factor': self.speed_factor,
+            'mirror_enabled': self.mirror_enabled,
+            'mirror_direction': self.mirror_direction,
+            'render_status': self.render_status,
+            'rendered_file': self.rendered_file,
+            'rendered_file_url': f'/media/{self.rendered_file}' if self.rendered_file else None,
+        }

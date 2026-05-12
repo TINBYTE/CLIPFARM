@@ -1,0 +1,90 @@
+# ─────────────────────────────────────────────────────────────────
+# Playlist : COURS MYSQL DARIJA
+# Exporté  : 2026-04-26 17:07:02
+# Vidéos   : 28
+# ─────────────────────────────────────────────────────────────────
+
+# [001] 8:42  1- MYSQL DARIJA | INTRODUCTION - بالدارجة | مقدمة MYSQL شرح
+https://www.youtube.com/watch?v=ICq0Cpqs3R0
+
+# [002] 8:33  2- MYSQL DARIJA | FIRST CODE - بالدارجة | أول كود MYSQL شرح
+https://www.youtube.com/watch?v=J-6IEu-iK5o
+
+# [003] 14:58  3- SQL DARIJA | LES TYPES DE DONNÉES - بالدارجة | أنواع البيانات SQL درس
+https://www.youtube.com/watch?v=RmxOtMnUMX4
+
+# [004] 9:26  4- SQL DARIJA | CRÉER UNE BASE DE DONNEES - بالدارجة | أنشئ قاعدة بيانات SQL شرح
+https://www.youtube.com/watch?v=S3TkC_KNk5o
+
+# [005] 9:49  5- SQL DARIJA | CREATION DES TABLES - بالدارجة | إنشاء الجداول SQL شرح
+https://www.youtube.com/watch?v=N38VEYQtWN0
+
+# [006] 6:29  6- SQL DARIJA | NOT NULL AND UNIQUE - بالدارجة | القيود SQL شرح
+https://www.youtube.com/watch?v=dA3xY-EypnA
+
+# [007] 6:41  7- SQL DARIJA | CHECK AND DEFAULT - بالدارجة | القيود SQL شرح
+https://www.youtube.com/watch?v=rfJ5Q7gjL90
+
+# [008] 8:30  8- SQL DARIJA | PRYMARY KEY - بالدارجة | المفتاح الأساسي SQL شرح
+https://www.youtube.com/watch?v=ZhQzsiERqsg
+
+# [009] 9:55  9- SQL DARIJA | FOREIGN KEY - بالدارجة | مفتاح مرجعي SQL شرح
+https://www.youtube.com/watch?v=kHiGuSIoHA8
+
+# [010] 11:08  10- SQL DARIJA | INSERT INTO - بالدارجة | إدخال البيانات في الجداول SQL درس
+https://www.youtube.com/watch?v=eChluazwYJU
+
+# [011] 5:05  11- SQL DARIJA | UPDATE TABLE - بالدارجة | تعديل البيانات في الجداول SQL درس
+https://www.youtube.com/watch?v=DMTgG20w4gg
+
+# [012] 3:46  12- SQL DARIJA | DELETE FROM - بالدارجة | حذف البيانات في الجداول SQL درس
+https://www.youtube.com/watch?v=pfrL69Peilw
+
+# [013] 3:13  13- SQL DARIJA | SELECT 'HELLO WORLD!' - بالدارجة | عرض رسالة بسيطة SQL درس
+https://www.youtube.com/watch?v=daQY_l_ponQ
+
+# [014] 2:43  14- SQL DARIJA | SELECT FROM - بالدارجة | عرض محتوى الجداول SQL درس
+https://www.youtube.com/watch?v=t_SZxG4UMs0
+
+# [015] 4:33  15- SQL DARIJA | WHERE - بالدارجة | الشروط SQL درس
+https://www.youtube.com/watch?v=-qLb4w2h8mU
+
+# [016] 5:51  16- SQL DARIJA | LES OPERATEURS AND - OR - XOR - NOT | بالدارجة SQL درس
+https://www.youtube.com/watch?v=Ah174vbYqvo
+
+# [017] 6:05  17- SQL DARIJA | L'OPERATEUR LIKE | بالدارجة SQL درس
+https://www.youtube.com/watch?v=HavTlSuOu2c
+
+# [018] 3:47  18- SQL DARIJA | L'OPERATEUR BETWEEN | بالدارجة SQL درس
+https://www.youtube.com/watch?v=wBQ5_k2B4Po
+
+# [019] 3:24  19- SQL DARIJA | L'OPERATEUR IN | بالدارجة SQL درس
+https://www.youtube.com/watch?v=dFZShlx3lVM
+
+# [020] 4:05  20- SQL DARIJA | ORDER BY | بالدارجة SQL درس
+https://www.youtube.com/watch?v=JoNlYJU9h9Y
+
+# [021] 2:13  21- SQL DARIJA | DISTINCT  بالدارجة | إزالة التكرارات SQL درس
+https://www.youtube.com/watch?v=HjIhcDWC7TY
+
+# [022] 2:47  22- SQL DARIJA | LIMIT بالدارجة | حصر النتائج SQL درس
+https://www.youtube.com/watch?v=WlDtSgpaK0w
+
+# [023] 5:07  23- SQL DARIJA | ALIAS  بالدارجة | إسم مستعار SQL درس
+https://www.youtube.com/watch?v=cQsaVQ1abrU
+
+# [024] 9:18  24- SQL DARIJA | SINGLE ROW FUNCTIONS | بالدارجة SQL درس
+https://www.youtube.com/watch?v=n5BYIt5P2N4
+
+# [025] 5:12  25- SQL DARIJA | LES FONCTION D'AGRÉGATION MAX MIN AVG SUM COUNT | بالدارجة SQL درس
+https://www.youtube.com/watch?v=iUmWE6qd3rY
+
+# [026] 9:32  26- SQL DARIJA | GROUP BY بالدارجة | إنشاء مجموعات SQL درس
+https://www.youtube.com/watch?v=BRxvIHI0MQY
+
+# [027] 7:27  27- SQL DARIJA | INNER JOIN  بالدارجة | صلة داخلية SQL درس
+https://www.youtube.com/watch?v=ihp4y4XWaqE
+
+# [028] 40:28  EXAMEN SQL DARIJA - SQL تصحيح امتحان
+https://www.youtube.com/watch?v=kHoRlqf4ssc
+

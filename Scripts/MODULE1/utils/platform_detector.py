@@ -1,6 +1,7 @@
 """
 utils/platform_detector.py
 Détecte automatiquement la plateforme à partir d'une URL.
+Plateformes supportées : YouTube, Twitch, Kick, Instagram, Facebook, TikTok
 """
 
 import re
@@ -23,23 +24,27 @@ PLATFORM_PATTERNS = {
     "kick": [
         r"kick\.com/",
     ],
+    "instagram": [
+        r"instagram\.com/reel/",
+        r"instagram\.com/p/",
+        r"instagram\.com/tv/",
+    ],
+    "facebook": [
+        r"facebook\.com/reel/",
+        r"facebook\.com/.+/videos/",
+        r"facebook\.com/watch",
+        r"fb\.watch/",
+        r"fb\.com/",
+    ],
+    "tiktok": [
+        r"tiktok\.com/@[^/]+/video/",
+        r"tiktok\.com/t/",
+        r"vm\.tiktok\.com/",
+    ],
 }
 
 
 def detect_platform(url: str) -> str:
-    """
-    Retourne la plateforme d'une URL : 'youtube', 'twitch', 'kick' ou 'unknown'.
-
-    Args:
-        url: URL de la vidéo
-
-    Returns:
-        Nom de la plateforme en minuscules
-
-    Example:
-        >>> detect_platform("https://www.youtube.com/watch?v=abc123")
-        'youtube'
-    """
     for platform, patterns in PLATFORM_PATTERNS.items():
         for pattern in patterns:
             if re.search(pattern, url, re.IGNORECASE):
@@ -48,24 +53,22 @@ def detect_platform(url: str) -> str:
 
 
 def is_playlist(url: str) -> bool:
-    """Retourne True si l'URL est une playlist YouTube."""
     return "playlist" in url or "list=" in url
 
 
+def is_short(url: str) -> bool:
+    return bool(re.search(
+        r"youtube\.com/shorts|instagram\.com/reel|tiktok\.com",
+        url, re.IGNORECASE
+    ))
+
+
 def is_live_or_vod(url: str) -> bool:
-    """Retourne True si l'URL est un VOD Twitch ou un live YouTube."""
-    patterns = [
-        r"twitch\.tv/videos/",
-        r"youtube\.com/live",
-    ]
+    patterns = [r"twitch\.tv/videos/", r"youtube\.com/live"]
     return any(re.search(p, url, re.IGNORECASE) for p in patterns)
 
 
 def normalize_url(url: str) -> str:
-    """
-    Normalise une URL YouTube (supprime les paramètres inutiles).
-    Garde uniquement ?v= pour les vidéos, ?list= pour les playlists.
-    """
     parsed = urlparse(url)
     if "youtube" in parsed.netloc:
         if "watch" in parsed.path:
@@ -82,13 +85,14 @@ def normalize_url(url: str) -> str:
 
 
 if __name__ == "__main__":
-    # Test rapide
     test_urls = [
         "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        "https://youtu.be/dQw4w9WgXcQ",
+        "https://www.youtube.com/shorts/abc123",
         "https://www.twitch.tv/videos/123456789",
         "https://kick.com/xqc",
-        "https://www.youtube.com/playlist?list=PLabc123",
+        "https://www.instagram.com/reel/DXpNvEBjZbx/",
+        "https://www.facebook.com/reel/123456789",
+        "https://www.tiktok.com/@user/video/123456789",
     ]
     for u in test_urls:
-        print(f"{detect_platform(u):10s} | playlist={is_playlist(u)} | {u[:60]}")
+        print(f"{detect_platform(u):12s} | {u[:65]}")
