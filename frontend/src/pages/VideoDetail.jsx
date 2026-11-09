@@ -25,6 +25,7 @@ import {
   runVideoStep,
 } from '../api/videos'
 import ClipCard from '../components/ClipCard'
+import client from '../api/client'
 import PipelineSteps from '../components/PipelineSteps'
 import StatusBadge from '../components/StatusBadge'
 import VideoStepPanel from '../components/VideoStepPanel'
@@ -69,6 +70,30 @@ export default function VideoDetail() {
     queryKey: ['video', id],
     queryFn: () => fetchVideo(id),
   })
+
+  const mediaBase = (client.defaults.baseURL || '').replace('/api', '')
+
+  const normalizePath = (p) => {
+    if (!p) return null
+    // If already a URL path starting with /, just normalize slashes
+    if (p.startsWith('/')) return p.replaceAll('\\', '/')
+    // If contains a `media` segment, extract from there and convert backslashes
+    const idx = p.toLowerCase().indexOf('media')
+    if (idx !== -1) {
+      const rel = p.slice(idx).replaceAll('\\', '/')
+      return rel.startsWith('/') ? rel : `/${rel}`
+    }
+    // Otherwise assume it's a relative file_path like "videos/..."
+    return `/media/${p.replaceAll('\\', '/')}`
+  }
+
+  const videoSrc = (() => {
+    if (!video) return null
+    if (video.video_url) return `${mediaBase}${video.video_url}`
+    if (video.file_path) return `${mediaBase}${normalizePath(video.file_path)}`
+    if (video.downloads_path) return `${mediaBase}${normalizePath(video.downloads_path)}`
+    return null
+  })()
 
   const { data: status } = useQuery({
     queryKey: ['video', 'status', id],
@@ -206,11 +231,26 @@ export default function VideoDetail() {
 
       {/* Hero */}
       <motion.div variants={itemAnim} className="hero-panel">
+        {/* Large centered video at top */}
+        <div className="mb-6">
+          <div className="mx-auto max-w-5xl rounded-xl overflow-hidden bg-black shadow-lg">
+            {videoSrc ? (
+              <video
+                controls
+                preload="metadata"
+                className="w-full h-72 md:h-96 lg:h-[28rem] object-cover"
+                src={videoSrc}
+              />
+            ) : (
+              <div className="w-full h-72 md:h-96 lg:h-[28rem] flex items-center justify-center bg-slate-100">
+                <Film size={64} className="text-slate-400" />
+              </div>
+            )}
+          </div>
+        </div>
+
         <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
           <div className="flex flex-1 items-start gap-4">
-            <div className="flex h-24 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm">
-              <Film size={28} className="text-slate-400" />
-            </div>
             <div className="min-w-0 space-y-2">
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">

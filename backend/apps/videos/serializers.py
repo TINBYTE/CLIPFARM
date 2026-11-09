@@ -8,6 +8,7 @@ class VideoSerializer(serializers.ModelSerializer):
     moments_count = serializers.SerializerMethodField()
     clips_count = serializers.SerializerMethodField()
     segments_count = serializers.SerializerMethodField()
+    video_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Video
@@ -16,11 +17,35 @@ class VideoSerializer(serializers.ModelSerializer):
             'downloads_path', 'metadata', 'created_at', 'updated_at',
             'is_playlist', 'playlist_size', 'progress_percentage', 'downloaded_count',
             'celery_task_id', 'language', 'moments_count', 'clips_count', 'segments_count',
+            'video_url',
         ]
         read_only_fields = [
             'id', 'title', 'video_id', 'status', 'downloads_path', 'metadata',
             'created_at', 'updated_at', 'progress_percentage', 'downloaded_count', 'celery_task_id',
         ]
+
+    def get_video_url(self, obj):
+        """Return a playable URL for the downloaded video if available.
+
+        This will look for common media files inside the `downloads_path` folder
+        and return the first matching file's MEDIA_URL path.
+        """
+        from pathlib import Path
+        from django.conf import settings
+
+        if not obj.downloads_path:
+            return None
+        try:
+            dest = Path(obj.downloads_path)
+            # look for common container formats
+            for ext in ('*.mp4', '*.mkv', '*.webm'):
+                files = list(dest.glob(ext))
+                if files:
+                    rel = files[0].relative_to(settings.MEDIA_ROOT).as_posix()
+                    return f"{settings.MEDIA_URL}{rel}"
+        except Exception:
+            return None
+        return None
 
     def get_moments_count(self, obj):
         return obj.moments.count()

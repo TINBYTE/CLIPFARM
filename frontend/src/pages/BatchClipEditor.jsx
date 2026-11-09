@@ -37,6 +37,8 @@ export default function BatchClipEditor() {
   const [error, setError] = useState(null)
   const [isSaving, setIsSaving] = useState(false)
   const [saveStatus, setSaveStatus] = useState('idle')
+  const [applyTasks, setApplyTasks] = useState([])
+  const [applyProgress, setApplyProgress] = useState(0)
   const [selectedClips, setSelectedClips] = useState(new Set())
   const [activePreviewClipId, setActivePreviewClipId] = useState(null)
   const [applyMode, setApplyMode] = useState('all')
@@ -133,10 +135,38 @@ export default function BatchClipEditor() {
     setSaveStatus('saving')
 
     try {
-      const payload = applyMode === 'all' ? { all: true, settings } : { clip_ids: Array.from(selectedClips), settings }
-      await client.patch(`/videos/${videoId}/clips/batch-edit/`, payload)
+      const payload = applyMode === 'all' ? { all: true, settings, create_new: true } : { clip_ids: Array.from(selectedClips), settings, create_new: true }
+      const res = await client.patch(`/videos/${videoId}/clips/batch-edit/`, payload)
       setSaveStatus('success')
-      window.setTimeout(() => setSaveStatus('idle'), 2500)
+      // tasks contains mapping original->target and task ids
+      const tasks = res.data.tasks || []
+      setApplyTasks(tasks)
+      setApplyProgress(0)
+
+      // start polling clips until tasks are finished
+      if (tasks.length > 0) {
+        const targetIds = tasks.map((t) => t.target_clip)
+        const intervalId = setInterval(async () => {
+          try {
+            const clipsRes = await client.get(`/videos/${videoId}/clips/`)
+            const list = clipsRes.data.results || clipsRes.data || []
+            setClips(list)
+            const renderedCount = list.filter((c) => targetIds.includes(c.id) && (c.status === 'rendered' || c.status === 'done')).length
+            const progress = Math.round((renderedCount / targetIds.length) * 100)
+            setApplyProgress(progress)
+            if (renderedCount >= targetIds.length) {
+              clearInterval(intervalId)
+              setTimeout(() => setSaveStatus('idle'), 1500)
+              setApplyTasks([])
+              setApplyProgress(100)
+            }
+          } catch (err) {
+            console.error('Polling error', err)
+          }
+        }, 1500)
+      } else {
+        window.setTimeout(() => setSaveStatus('idle'), 2500)
+      }
     } catch (err) {
       setError(err.response?.data?.detail || err.message || "Erreur lors de l'application des paramètres")
       setSaveStatus('idle')
@@ -167,41 +197,49 @@ export default function BatchClipEditor() {
   }
 
   return (
-    <div className="space-y-8 pb-20">
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-center gap-6">
-          <Link to={`/videos/${videoId}`} className="border-2 border-slate-200 bg-white p-3 shadow-sm transition-all hover:border-indigo-600">
-            <ChevronLeft className="h-6 w-6 text-indigo-950" />
-          </Link>
-          <div className="space-y-1">
-            <div className="flex items-center gap-3">
-              <h1 className="text-3xl font-black uppercase tracking-tighter text-indigo-950">Édition en Masse</h1>
-              <span className="bg-indigo-600 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-white">Batch v1.0</span>
+    <div className="space-y-6 pb-20">
+      <div className="hero-panel">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+          <div className="flex items-start gap-4">
+            <Link to={`/videos/${videoId}`} className="mb-3 inline-flex items-center gap-1 text-sm font-semibold text-slate-500 transition hover:text-slate-800">
+              <ChevronLeft size={16} />
+              Retour
+            </Link>
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">Édition</p>
+              <h1 className="mt-1 text-2xl font-bold leading-tight text-slate-900">Édition en masse</h1>
+              <p className="mt-1 text-xs text-slate-500">{clips.length} clips • {video?.title}</p>
             </div>
-            <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-slate-400">{clips.length} clips • {video?.title}</p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {saveStatus === 'success' && (
+              <div className="flex items-center gap-2 text-emerald-600">
+                <CheckCircle2 className="h-5 w-5" />
+                <span className="text-[10px] font-black uppercase tracking-widest">Appliqué avec succès</span>
+              </div>
+            )}
+            <div className="flex items-center gap-3">
+              {applyTasks.length > 0 && (
+                <div className="w-40">
+                  <div className="h-2 w-full overflow-hidden rounded bg-slate-100">
+                    <div className="h-2 bg-indigo-600" style={{ width: `${applyProgress}%` }} />
+                  </div>
+                  <div className="mt-1 text-[10px] text-slate-500">Progress: {applyProgress}%</div>
+                </div>
+              )}
+              <button onClick={applySettings} disabled={isSaving} className="action-button-primary">
+                <Copy className="h-4 w-4" />
+                Appliquer aux {applyMode === 'all' ? clips.length : selectedClips.size} clip{applyMode === 'all' || selectedClips.size !== 1 ? 's' : ''}
+              </button>
+            </div>
           </div>
         </div>
-
-        <div className="flex items-center gap-4">
-          {saveStatus === 'success' && (
-            <div className="flex items-center gap-2 text-emerald-600">
-              <CheckCircle2 className="h-5 w-5" />
-              <span className="text-[10px] font-black uppercase tracking-widest">Appliqué avec succès</span>
-            </div>
-          )}
-          <button
-            onClick={applySettings}
-            disabled={isSaving}
-            className="flex items-center gap-2 bg-indigo-600 px-6 py-3 text-[10px] font-black uppercase tracking-widest text-white transition-all hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-          >
-            <Copy className="h-4 w-4" />
-            Appliquer aux {applyMode === 'all' ? clips.length : selectedClips.size} clip{applyMode === 'all' || selectedClips.size !== 1 ? 's' : ''}
-          </button>
-        </div>
-      </header>
+      </div>
 
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-5">
+          <div className="panel-surface p-5">
           <section className="border-2 border-slate-200 bg-slate-50 p-6">
             <h3 className="text-[11px] font-black uppercase tracking-widest text-indigo-600">Mode d'Application</h3>
             <div className="mt-4 grid grid-cols-2 gap-4">
@@ -298,6 +336,7 @@ export default function BatchClipEditor() {
               </div>
             )}
           </section>
+          </div>
         </div>
 
         <div className="space-y-6 lg:col-span-7">

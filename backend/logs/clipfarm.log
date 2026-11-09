@@ -265,3 +265,11 @@ subprocess.CalledProcessError: Command '['ffmpeg', '-y', '-i', 'C:\\Users\\rsica
 [2026-05-11 11:13:28,096] INFO celery.app.trace: Task apps.videos.tasks.generate_metadata_task[a582e41d-94b0-4b25-aced-fd1d20bbc2cd] succeeded in 0.04077540000434965s: {'status': 'metadata_generated', 'mode': 'fallback'}
 [2026-05-12 20:50:48,985] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
 [2026-05-12 20:51:31,785] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-12 21:57:59,891] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-12 21:58:31,929] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-12 21:59:42,802] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-12 22:02:25,527] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-12 22:04:05,862] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-12 22:04:25,915] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-12 22:16:20,682] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3
+[2026-05-12 22:22:35,670] INFO apps.videos.tasks: MODULE3 vertical_editor loaded from C:\Users\rsica\Documents\GitHub\CLIPFARM\Scripts\MODULE3

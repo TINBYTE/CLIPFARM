@@ -580,30 +580,115 @@ class ClipEditBatchUpdateView(APIView):
         updated_count = 0
         render_count = 0
         errors = []
-        
+        tasks = []
+
+        # Default behavior: create new rendered clips instead of overwriting originals
+        create_new = request.data.get('create_new', True)
+
         for clip in clips:
             try:
-                clip_edit, created = ClipEdit.objects.get_or_create(clip=clip)
+                if create_new:
+                    # duplicate clip record to keep original intact
+                    new_clip = Clip.objects.create(
+                        video=clip.video,
+                        moment=clip.moment,
+                        status='processing',
+                        file_path=clip.file_path,
+                        ai_title=clip.ai_title,
+                        ai_description=clip.ai_description,
+                        ai_hashtags=clip.ai_hashtags,
+                        metadata={'origin_clip': clip.pk},
+                    )
+                    clip_target = new_clip
+                else:
+                    clip_target = clip
+
+                clip_edit, created = ClipEdit.objects.get_or_create(clip=clip_target)
                 serializer = ClipEditUpdateSerializer(clip_edit, data={'settings': settings_data}, partial=True)
                 if serializer.is_valid():
                     serializer.save()
                     updated_count += 1
-                    
-                    # Trigger render task with ClipEdit settings
+
+                    # Trigger render task with ClipEdit settings; avoid deleting original source when creating new clips
                     from .tasks import render_vertical_task
-                    render_vertical_task.apply_async(
-                        args=(clip.pk,),
-                        kwargs={'clip_edit_id': clip_edit.pk}
+                    task = render_vertical_task.apply_async(
+                        args=(clip_target.pk,),
+                        kwargs={'clip_edit_id': clip_edit.pk, 'delete_source': False}
                     )
+                    tasks.append({'original_clip': clip.pk, 'target_clip': clip_target.pk, 'task_id': task.id})
                     render_count += 1
                 else:
                     errors.append(f"Clip {clip.id}: {serializer.errors}")
             except Exception as e:
                 errors.append(f"Clip {clip.id}: {str(e)}")
-        
+
         return Response({
             'updated_count': updated_count,
             'render_triggered': render_count,
             'total_clips': clips.count(),
+            'tasks': tasks,
             'errors': errors if errors else None
         }, status=status.HTTP_200_OK)
+
+
+# --- Development media range serving (to enable video seeking in dev) ---
+from django.http import FileResponse, HttpResponse, StreamingHttpResponse
+from django.conf import settings
+import mimetypes
+import os
+
+
+def _file_iterator(path, offset=0, length=None, chunk_size=8192):
+    with open(path, 'rb') as f:
+        f.seek(offset)
+        remaining = length
+        while True:
+            read_size = chunk_size if remaining is None else min(chunk_size, remaining)
+            data = f.read(read_size)
+            if not data:
+                break
+            yield data
+            if remaining is not None:
+                remaining -= len(data)
+                if remaining <= 0:
+                    break
+
+
+def serve_media_range(request, path):
+    """Serve media files with HTTP Range support (use only when DEBUG).
+
+    URL pattern should capture the file path under MEDIA_ROOT without leading '/'.
+    """
+    media_root = settings.MEDIA_ROOT
+    full_path = os.path.join(media_root, path)
+    if not os.path.exists(full_path) or not os.path.isfile(full_path):
+        return HttpResponse(status=404)
+
+    file_size = os.path.getsize(full_path)
+    content_type, _ = mimetypes.guess_type(full_path)
+    content_type = content_type or 'application/octet-stream'
+
+    range_header = request.headers.get('Range') or request.META.get('HTTP_RANGE')
+    if range_header:
+        try:
+            _, range_spec = range_header.split('=', 1)
+            start_str, end_str = range_spec.split('-', 1)
+            start = int(start_str) if start_str else 0
+            end = int(end_str) if end_str else file_size - 1
+            if end >= file_size:
+                end = file_size - 1
+            length = end - start + 1
+
+            response = StreamingHttpResponse(_file_iterator(full_path, offset=start, length=length), status=206, content_type=content_type)
+            response['Content-Range'] = f'bytes {start}-{end}/{file_size}'
+            response['Accept-Ranges'] = 'bytes'
+            response['Content-Length'] = str(length)
+            return response
+        except Exception:
+            return HttpResponse(status=416)
+
+    # No range header: full file
+    response = FileResponse(open(full_path, 'rb'), content_type=content_type)
+    response['Content-Length'] = str(file_size)
+    response['Accept-Ranges'] = 'bytes'
+    return response

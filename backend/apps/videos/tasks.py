@@ -868,7 +868,7 @@ def cut_clips_task(self, video_pk, max_clips=5, clip_duration=30, speed=1.0):
 
 
 @shared_task(bind=True)
-def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None, music_volume=0.5, clip_edit_id=None):
+def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None, music_volume=0.5, clip_edit_id=None, delete_source=True):
     """Render clip with optional ClipEdit settings applied.
     
     Args:
@@ -1027,9 +1027,9 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
         clip.rendered_at = timezone.now()
         clip.save()
 
-        # delete source clip to save space (only if it was the original cut, not an already-rendered file)
+        # delete source clip to save space only if requested and it is not inside the rendered output dir
         try:
-            if src.exists() and src.parent != out_dir:
+            if delete_source and src.exists() and src.parent != out_dir:
                 src.unlink()
         except Exception:
             pass
