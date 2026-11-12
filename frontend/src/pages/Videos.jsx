@@ -1,138 +1,127 @@
-import React from 'react'
+import React, { useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import {
-  Film,
-  Trash2,
-  ExternalLink,
-  Clock,
-  Layers,
-  Sparkles,
-} from 'lucide-react'
-import { deleteVideo, fetchVideoList } from '../api/videos'
+import { Film, Plus, Search, Trash2, ChevronLeft, ChevronRight } from 'lucide-react'
+import { deleteVideo, fetchVideos } from '../api/videos'
 import StatusBadge from '../components/StatusBadge'
+import VideoThumb from '../components/VideoThumb'
+import { useShell } from '../components/Layout'
+import { EmptyState, ErrorState, PageHeader, formatDate, isRunning, useToast } from '../components/ui'
 
-const container = {
-  hidden: { opacity: 0 },
-  show: { opacity: 1, transition: { staggerChildren: 0.05 } },
-}
-
-const cardItem = {
-  hidden: { opacity: 0, y: 16 },
-  show: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 300, damping: 24 } },
-}
-
-const fetchList = async () => fetchVideoList(1)
+const PAGE_SIZE = 20
 
 export default function Videos() {
+  const [params, setParams] = useSearchParams()
+  const page = Math.max(1, Number(params.get('page')) || 1)
+  const [filter, setFilter] = useState('')
   const queryClient = useQueryClient()
-  const { data } = useQuery({
-    queryKey: ['videos', 'list'],
-    queryFn: fetchList,
-    refetchInterval: 5000,
+  const { openAddVideo } = useShell()
+  const { notify } = useToast()
+
+  const query = useQuery({
+    queryKey: ['videos', 'list', page],
+    queryFn: () => fetchVideos(page),
+    // A3-12 : on ne sonde que si un traitement est en cours.
+    refetchInterval: (q) => ((q.state.data?.results || []).some((v) => isRunning(v.status)) ? 4000 : false),
+    placeholderData: (previous) => previous,
   })
-  const list = data?.results || []
+
+  const list = useMemo(() => {
+    const rows = query.data?.results || []
+    const needle = filter.trim().toLowerCase()
+    return needle ? rows.filter((v) => `${v.title} ${v.source_url}`.toLowerCase().includes(needle)) : rows
+  }, [query.data, filter])
+
+  const total = query.data?.count ?? 0
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   const deleteMutation = useMutation({
     mutationFn: deleteVideo,
     onSuccess: () => {
+      notify('Vidéo supprimée.', 'success')
       queryClient.invalidateQueries({ queryKey: ['videos'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
+    onError: () => notify('Suppression impossible.', 'error'),
   })
 
-  const handleDelete = async (videoId) => {
-    if (!window.confirm('Supprimer cette vidéo et tous ses clips ?')) {
-      return
-    }
-    await deleteMutation.mutateAsync(videoId)
+  const handleDelete = (e, video) => {
+    e.preventDefault()
+    if (window.confirm(`Supprimer « ${video.title || 'cette vidéo'} », ses clips et ses fichiers ?`)) deleteMutation.mutate(video.id)
   }
 
   return (
-    <motion.div variants={container} initial="hidden" animate="show" className="space-y-6">
-      <motion.div variants={cardItem} className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Toutes les vidéos</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            {list.length} vidéo{list.length > 1 ? 's' : ''} dans la bibliothèque
-          </p>
+    <div>
+      <PageHeader title="Vidéos" subtitle={`${total} vidéo${total > 1 ? 's' : ''}`}>
+        <div className="relative">
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
+          <input className="input w-56 !pl-8" placeholder="Filtrer…" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filtrer les vidéos" />
         </div>
-      </motion.div>
+        <button className="action-button-primary" onClick={openAddVideo}>
+          <Plus size={15} /> Nouvelle vidéo
+        </button>
+      </PageHeader>
 
-      {list.length === 0 ? (
-        <motion.div variants={cardItem} className="panel-surface flex flex-col items-center justify-center py-20 text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100">
-            <Film size={28} className="text-slate-400" />
-          </div>
-          <h3 className="mt-5 text-lg font-semibold text-slate-900">Aucune vidéo</h3>
-          <p className="mt-1 max-w-sm text-sm text-slate-500">
-            Ajoute une vidéo depuis YouTube pour commencer à générer des clips.
-          </p>
-        </motion.div>
+      {query.isError && <ErrorState error={query.error} onRetry={query.refetch} />}
+
+      {query.isLoading ? (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="card p-3">
+              <div className="skeleton aspect-video w-full" />
+              <div className="skeleton mt-3 h-3 w-3/4" />
+            </div>
+          ))}
+        </div>
+      ) : list.length === 0 ? (
+        <EmptyState
+          icon={Film}
+          title={filter ? 'Aucun résultat' : 'Aucune vidéo'}
+          action={!filter && <button className="action-button-primary btn-sm" onClick={openAddVideo}><Plus size={14} /> Ajouter une vidéo</button>}
+        >
+          {filter ? 'Aucune vidéo ne correspond à ce filtre.' : 'Ajoute une vidéo YouTube pour générer tes premiers clips.'}
+        </EmptyState>
       ) : (
-        <motion.div variants={container} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {list.map((video) => (
-            <motion.div
-              key={video.id}
-              variants={cardItem}
-              className="panel-surface group flex flex-col overflow-hidden p-0"
-            >
-              {/* Thumbnail area */}
-              <div className="relative flex h-40 items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200">
-                <Film size={32} className="text-slate-400 transition group-hover:scale-110" />
-                <div className="absolute bottom-3 left-3">
+            <Link key={video.id} to={`/videos/${video.id}`} className="card group flex flex-col overflow-hidden transition hover:border-zinc-300">
+              <VideoThumb video={video} className="rounded-none" />
+              <div className="flex flex-1 flex-col p-3.5">
+                <h3 className="line-clamp-2 text-sm font-medium leading-snug text-zinc-900">{video.title || video.source_url}</h3>
+                <div className="mt-2 flex items-center gap-3 text-xs text-zinc-500">
+                  <span>{formatDate(video.created_at)}</span>
+                  <span>{video.clips_count || 0} clips</span>
+                </div>
+                <div className="mt-3 flex items-center justify-between">
                   <StatusBadge status={video.status} size="sm" />
-                </div>
-                <div className="absolute right-3 top-3 flex gap-1.5">
-                  <span className="soft-pill">
-                    <Layers size={10} />
-                    {video.moments_count || 0}
-                  </span>
-                  <span className="soft-pill">
-                    <Sparkles size={10} />
-                    {video.clips_count || 0}
-                  </span>
-                </div>
-              </div>
-
-              {/* Content */}
-              <div className="flex flex-1 flex-col p-4">
-                <h3 className="line-clamp-2 text-sm font-bold text-slate-900">
-                  {video.title || video.source_url}
-                </h3>
-                <p className="mt-1 text-xs text-slate-500 line-clamp-1">{video.source_url}</p>
-
-                <div className="mt-3 flex items-center gap-2 text-xs text-slate-400">
-                  <Clock size={12} />
-                  {new Date(video.created_at).toLocaleDateString('fr-FR', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
-                </div>
-
-                <div className="mt-auto flex items-center gap-2 pt-4">
-                  <Link
-                    to={`/videos/${video.id}`}
-                    className="action-button-secondary flex-1 text-xs"
-                  >
-                    <ExternalLink size={13} />
-                    Ouvrir
-                  </Link>
                   <button
-                    className="action-button-danger text-xs px-3"
-                    onClick={() => handleDelete(video.id)}
-                    disabled={deleteMutation.isPending}
+                    className="icon-button opacity-0 transition hover:!bg-rose-50 hover:!text-rose-600 group-hover:opacity-100 focus:opacity-100"
+                    onClick={(e) => handleDelete(e, video)}
+                    aria-label="Supprimer la vidéo"
+                    title="Supprimer"
                   >
-                    <Trash2 size={13} />
+                    <Trash2 size={14} />
                   </button>
                 </div>
               </div>
-            </motion.div>
+            </Link>
           ))}
-        </motion.div>
+        </div>
       )}
-    </motion.div>
+
+      {pages > 1 && (
+        <div className="mt-6 flex items-center justify-center gap-2 text-sm">
+          <button className="action-button-secondary btn-sm" disabled={page <= 1} onClick={() => setParams({ page: String(page - 1) })}>
+            <ChevronLeft size={14} /> Précédent
+          </button>
+          <span className="px-2 tabular-nums text-zinc-500">
+            {page} / {pages}
+          </span>
+          <button className="action-button-secondary btn-sm" disabled={page >= pages} onClick={() => setParams({ page: String(page + 1) })}>
+            Suivant <ChevronRight size={14} />
+          </button>
+        </div>
+      )}
+    </div>
   )
 }

@@ -1,0 +1,145 @@
+{
+  "source": "media/videos/raw/qlw8GQkFrLU/اليوم كان نهار كارثي على عمر تيستو_qlw8GQkFrLU.webm",
+  "start": 300.0,
+  "duration": 120.0,
+  "extract_s": 0.75,
+  "results": [
+    {
+      "variant": "A_actuel_small_int8_beam1",
+      "model": "small",
+      "mode": "seq",
+      "options": {
+        "beam_size": 1
+      },
+      "load_s": 6.85,
+      "transcribe_s": 141.99,
+      "rtf": 1.183,
+      "segments": 63,
+      "language": "ar",
+      "language_probability": 0.97,
+      "chars": 1454,
+      "text_start": "و يصور معا فيديوه و تقلق جتوز يشوف لأنه كبير كبير شوفوا لأنه كن اه اه سكره ايه زيه ازعا والمشكل تاني بعد مدى الكولاب بسغفر يتعمح تحت فيديوه زما مقارنة بينابين ج"
+    },
+    {
+      "variant": "B_small_vad",
+      "model": "small",
+      "mode": "seq",
+      "options": {
+        "beam_size": 1,
+        "vad_filter": true
+      },
+      "load_s": 2.07,
+      "transcribe_s": 162.28,
+      "rtf": 1.352,
+      "segments": 48,
+      "language": "ar",
+      "language_probability": 0.97,
+      "chars": 1257,
+      "text_start": "ويقوم بعمل معها وصور معا فيديو وطاقة جتوز دا بيشوف لأنه راكا كان كويت كدريت لكويتي شوفوا لانا راكا كان ... اه اه اه سكريز يا عزا والمشكل تاني بعد مدر كولا ببسغف"
+    },
+    {
+      "variant": "C_small_vad_sans_contexte",
+      "model": "small",
+      "mode": "seq",
+      "options": {
+        "beam_size": 1,
+        "vad_filter": true,
+        "condition_on_previous_text": false
+      },
+      "load_s": 2.06,
+      "transcribe_s": 260.37,
+      "rtf": 2.17,
+      "segments": 52,
+      "language": "ar",
+      "language_probability": 0.97,
+      "chars": 1166,
+      "text_start": "ويقوم بعمل معها وصور معا فيديو وطاقة جتوز دا بيشوف لأنه راكا كان كويت كدريت لكويتي شوفوا لانا راكا كان ... اه اه اه سكريز يا عزا والمشكل تاني بعد مدر كولا ببسغف"
+    },
+    {
+      "variant": "D_small_8_threads",
+      "model": "small",
+      "mode": "seq",
+      "options": {
+        "cpu_threads": 8,
+        "beam_size": 1,
+        "vad_filter": true
+      },
+      "load_s": 6.3,
+      "transcribe_s": 438.1,
+      "rtf": 3.651,
+      "segments": 39,
+      "language": "ar",
+      "language_probability": 0.97,
+      "chars": 1134,
+      "text_start": "ويقوم بعمل معها وصور معا فيديو وطاقة جتوز دا بيشوف لأنه راكا كان كويت كدريت لكويتي شوفوا لانا راكا كان ... اه اه اه سكريز يا عزا والمشكل تاني بعد مدر كولا ببسغف"
+    },
+    {
+      "variant": "E_small_batch8",
+      "model": "small",
+      "mode": "batch",
+      "options": {
+        "beam_size": 1,
+        "batch_size": 8
+      },
+      "load_s": 3.88,
+      "transcribe_s": 42.02,
+      "rtf": 0.35,
+      "segments": 4,
+      "language": "ar",
+      "language_probability": 0.97,
+      "chars": 1002,
+      "text_start": "وانتظروا انه كانت كبيرا كبيرا وانتظروا انه كانت كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبيرا كبير"
+    },
+    {
+      "variant": "F_base_vad",
+      "model": "base",
+      "mode": "seq",
+      "options": {
+        "beam_size": 1,
+        "vad_filter": true
+      },
+      "load_s": 21.81,
+      "transcribe_s": 206.03,
+      "rtf": 1.717,
+      "segments": 35,
+      "language": "ar",
+      "language_probability": 0.85,
+      "chars": 727,
+      "text_start": "إلى مرح JAYNA فلوقت يأوت كيف يستخدمينهم أخرى بدمشف ترويني ديارك معامات يجب أن يشوف أنستو اكس ومفين في نفس الستراتيجية بشخدام ويأنت أترك get chose خطوه بخطوه كي "
+    },
+    {
+      "variant": "G_base_batch8",
+      "model": "base",
+      "mode": "batch",
+      "options": {
+        "beam_size": 1,
+        "batch_size": 8
+      },
+      "load_s": 2.48,
+      "transcribe_s": 23.9,
+      "rtf": 0.199,
+      "segments": 4,
+      "language": "ar",
+      "language_probability": 0.82,
+      "chars": 1374,
+      "text_start": "ومشكل شاني بذمدر كلب بس اغفر يسعمه احتوى احتوى انا مقارنى بينو بينكتشوز اطعى جهز اماني حتى انا درسم اه وبله وقالي انا ارشنه ومنغير اجشي كان امار دير لي مجابعة خ"
+    },
+    {
+      "variant": "H_tiny_vad",
+      "model": "tiny",
+      "mode": "seq",
+      "options": {
+        "beam_size": 1,
+        "vad_filter": true
+      },
+      "load_s": 2.04,
+      "transcribe_s": 216.63,
+      "rtf": 1.805,
+      "segments": 50,
+      "language": "ar",
+      "language_probability": 0.9,
+      "chars": 1215,
+      "text_start": "وصور ماذا يطاقى الاجتوز؟ وشوف لن راكن كلقوي للكتريكي كويت شوف نرى كان أسكرييني زي ولمشكي تشاني بدنا ذلك كلها بسغفرية شامح تاني ويديو زمام مقارنا بين وبلنكتوز وط"
+    }
+  ]
+}

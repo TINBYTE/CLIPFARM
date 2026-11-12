@@ -1,0 +1,181 @@
+{
+  "label": "baseline",
+  "date": "2026-11-10 20:41:04",
+  "machine": {
+    "cpu": "Intel64 Family 6 Model 126 Stepping 5, GenuineIntel",
+    "logical_cpus": 8,
+    "os": "Windows-11-10.0.26300-SP0"
+  },
+  "options": {
+    "label": "baseline",
+    "video_id": "qlw8GQkFrLU",
+    "transcript": "auto",
+    "model_size": "small",
+    "clip_count": 5,
+    "clip_duration": 30,
+    "render_mode": "blur",
+    "speed": 1.0,
+    "language": "",
+    "captions": false
+  },
+  "source": {
+    "duration_s": 661.02,
+    "size_mb": 41.53,
+    "vcodec": "av1",
+    "acodec": "opus",
+    "width": 1920,
+    "height": 1080,
+    "fps": "30000/1001"
+  },
+  "transcript_source": "whisper-small",
+  "segments": 342,
+  "moments": 5,
+  "cut_clip_sizes_mb": [
+    5.66,
+    3.13,
+    1.79,
+    2.18,
+    3.89
+  ],
+  "steps": [
+    {
+      "step": "1_import_local",
+      "seconds": 0.06,
+      "result": {
+        "status": "imported"
+      }
+    },
+    {
+      "step": "2_transcribe",
+      "seconds": 1013.85,
+      "source": "whisper-small",
+      "result": {
+        "status": "transcribed",
+        "segments": 342
+      }
+    },
+    {
+      "step": "3_analyze",
+      "seconds": 8.41,
+      "result": {
+        "status": "analyzed",
+        "moments": 5
+      }
+    },
+    {
+      "step": "4_cut",
+      "seconds": 95.68,
+      "result": {
+        "status": "clips_created",
+        "count": 5
+      }
+    },
+    {
+      "step": "5_render",
+      "seconds": 151.78,
+      "per_clip": [
+        {
+          "clip": 1,
+          "seconds": 42.0,
+          "status": "rendered"
+        },
+        {
+          "clip": 2,
+          "seconds": 30.65,
+          "status": "rendered"
+        },
+        {
+          "clip": 3,
+          "seconds": 23.39,
+          "status": "rendered"
+        },
+        {
+          "clip": 4,
+          "seconds": 22.14,
+          "status": "rendered"
+        },
+        {
+          "clip": 5,
+          "seconds": 33.6,
+          "status": "rendered"
+        }
+      ],
+      "result": {
+        "status": "rendered",
+        "clips": 5
+      }
+    },
+    {
+      "step": "6_metadata",
+      "seconds": 0.13,
+      "result": {
+        "status": "ok",
+        "modes": [
+          "fallback",
+          "fallback",
+          "fallback",
+          "fallback",
+          "fallback"
+        ]
+      }
+    }
+  ],
+  "rendered": [
+    {
+      "clip": 1,
+      "status": "done",
+      "duration_s": 30.03,
+      "size_mb": 6.24,
+      "vcodec": "h264",
+      "acodec": "aac",
+      "width": 1080,
+      "height": 1920,
+      "fps": "30/1"
+    },
+    {
+      "clip": 2,
+      "status": "done",
+      "duration_s": 30.03,
+      "size_mb": 2.85,
+      "vcodec": "h264",
+      "acodec": "aac",
+      "width": 1080,
+      "height": 1920,
+      "fps": "30/1"
+    },
+    {
+      "clip": 3,
+      "status": "done",
+      "duration_s": 30.03,
+      "size_mb": 1.63,
+      "vcodec": "h264",
+      "acodec": "aac",
+      "width": 1080,
+      "height": 1920,
+      "fps": "30/1"
+    },
+    {
+      "clip": 4,
+      "status": "done",
+      "duration_s": 30.03,
+      "size_mb": 1.93,
+      "vcodec": "h264",
+      "acodec": "aac",
+      "width": 1080,
+      "height": 1920,
+      "fps": "30/1"
+    },
+    {
+      "clip": 5,
+      "status": "done",
+      "duration_s": 30.03,
+      "size_mb": 4.82,
+      "vcodec": "h264",
+      "acodec": "aac",
+      "width": 1080,
+      "height": 1920,
+      "fps": "30/1"
+    }
+  ],
+  "total_seconds": 1270.07
+}

@@ -1,203 +1,140 @@
-import React, { useState, lazy, Suspense } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import {
-  Film,
-  Scissors,
-  CheckCircle2,
-  Loader2,
-  Plus,
-  ArrowRight,
-  Clock,
-} from 'lucide-react'
-import { fetchVideoList } from '../api/videos'
-import AddVideoModal from '../components/AddVideoModal'
-import StatusBadge from '../components/StatusBadge'
+import React, { useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowRight, Film, Link2, Loader2 } from 'lucide-react'
 import client from '../api/client'
+import { createVideo, fetchVideos } from '../api/videos'
+import StatusBadge from '../components/StatusBadge'
+import VideoThumb from '../components/VideoThumb'
+import { EmptyState, ErrorState, PageHeader, formatDate, isRunning, useToast } from '../components/ui'
 
-const DownloadProgressModal = lazy(() => import('../components/DownloadProgressModal'))
-
-const fetchDashboardData = async () => {
-  const res = await client.get('/videos/dashboard/')
-  return res.data
-}
-
-const container = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: { staggerChildren: 0.06 },
-  },
-}
-
-const item = {
-  hidden: { opacity: 0, y: 12 },
-  show: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 300, damping: 24 } },
-}
-
-const statCards = [
-  { key: 'total_videos', label: 'Vidéos', icon: Film, color: 'text-indigo-600', bg: 'bg-indigo-50' },
-  { key: 'total_clips', label: 'Clips', icon: Scissors, color: 'text-violet-600', bg: 'bg-violet-50' },
-  { key: 'clips_ready', label: 'Prêts', icon: CheckCircle2, color: 'text-emerald-600', bg: 'bg-emerald-50' },
-  { key: 'videos_processing', label: 'En cours', icon: Loader2, color: 'text-amber-600', bg: 'bg-amber-50' },
+const STATS = [
+  { key: 'total_videos', label: 'Vidéos' },
+  { key: 'total_clips', label: 'Clips' },
+  { key: 'clips_ready', label: 'Clips prêts' },
+  { key: 'videos_processing', label: 'En cours' },
 ]
 
-export default function Dashboard() {
-  const [open, setOpen] = useState(false)
-  const [downloadingVideoId, setDownloadingVideoId] = useState(null)
+/** Coller une URL puis Entrée : la vidéo est créée et on ouvre sa page (A3-38, version simple). */
+function QuickAdd() {
+  const [url, setUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { notify } = useToast()
 
-  const { data: videosData, refetch: refetchVideos } = useQuery({
-    queryKey: ['videos', 'latest'],
-    queryFn: () => fetchVideoList(1),
-  })
-
-  const { data: dash, refetch: refetchDash } = useQuery({
-    queryKey: ['dashboard'],
-    queryFn: fetchDashboardData,
-  })
-
-  const latest = videosData?.results || []
-
-  const handleSuccess = () => {
-    refetchVideos()
-    refetchDash()
-  }
-
-  const handleVideoCreated = (videoId) => {
-    setDownloadingVideoId(videoId)
-    setOpen(false)
-  }
-
-  const handleProgressComplete = () => {
-    setDownloadingVideoId(null)
-    handleSuccess()
+  const submit = async (e) => {
+    e.preventDefault()
+    if (!url.trim() || busy) return
+    setBusy(true)
+    try {
+      const video = await createVideo(url.trim(), false)
+      queryClient.invalidateQueries({ queryKey: ['videos'] })
+      navigate(`/videos/${video.id}`)
+    } catch (err) {
+      const data = err.response?.data
+      notify(data?.source_url?.[0] || data?.detail || 'Impossible d’ajouter cette vidéo.', 'error')
+      setBusy(false)
+    }
   }
 
   return (
-    <motion.div variants={container} initial="hidden" animate="show" className="space-y-8">
-      {/* Header */}
-      <motion.div variants={item} className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Tableau de bord</h1>
-          <p className="mt-1 text-sm text-slate-500">Vue d’ensemble de ton pipeline de création.</p>
-        </div>
-        <button
-          className="action-button-primary self-start"
-          onClick={() => setOpen(true)}
-        >
-          <Plus size={16} strokeWidth={2.5} />
-          Ajouter une vidéo
-        </button>
-      </motion.div>
+    <form onSubmit={submit} className="card flex items-center gap-2 p-2 pl-3.5">
+      <Link2 size={16} className="shrink-0 text-zinc-400" />
+      <input
+        className="min-w-0 flex-1 bg-transparent py-1.5 text-sm outline-none placeholder:text-zinc-400"
+        placeholder="Colle une URL YouTube pour démarrer…"
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        disabled={busy}
+        aria-label="URL de la vidéo"
+      />
+      <button className="action-button-primary btn-sm" disabled={!url.trim() || busy}>
+        {busy && <Loader2 size={13} className="animate-spin" />}
+        Ajouter
+      </button>
+    </form>
+  )
+}
 
-      {/* Stats */}
-      <motion.div variants={item} className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {statCards.map((s) => {
-          const Icon = s.icon
-          return (
-            <div
-              key={s.key}
-              className="panel-surface flex items-center gap-4 p-5 transition-all duration-200 hover:-translate-y-0.5"
-            >
-              <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${s.bg}`}>
-                <Icon size={20} className={s.color} strokeWidth={2} />
-              </div>
-              <div>
-                <div className="text-2xl font-bold tabular-nums text-slate-900">
-                  {dash?.[s.key] ?? '-'}
-                </div>
-                <div className="text-xs font-medium text-slate-500">{s.label}</div>
-              </div>
+export default function Dashboard() {
+  const videosQuery = useQuery({
+    queryKey: ['videos', 'latest'],
+    queryFn: () => fetchVideos(1),
+    refetchInterval: (q) => ((q.state.data?.results || []).some((v) => isRunning(v.status)) ? 4000 : false),
+  })
+  const dashQuery = useQuery({ queryKey: ['dashboard'], queryFn: () => client.get('/videos/dashboard/').then((r) => r.data) })
+
+  const latest = (videosQuery.data?.results || []).slice(0, 8)
+
+  return (
+    <div className="space-y-8">
+      <PageHeader title="Tableau de bord" subtitle="De la vidéo YouTube aux clips verticaux prêts à publier." />
+
+      <QuickAdd />
+
+      {videosQuery.isError && <ErrorState error={videosQuery.error} onRetry={videosQuery.refetch} />}
+
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-zinc-200 bg-zinc-200 sm:grid-cols-4">
+        {STATS.map((s) => (
+          <div key={s.key} className="bg-white px-5 py-4">
+            <div className="text-2xl font-semibold tabular-nums text-zinc-900">
+              {dashQuery.isLoading ? <span className="skeleton inline-block h-7 w-10" /> : dashQuery.data?.[s.key] ?? '—'}
             </div>
-          )
-        })}
-      </motion.div>
+            <div className="mt-0.5 text-xs text-zinc-500">{s.label}</div>
+          </div>
+        ))}
+      </div>
 
-      {/* Latest videos */}
-      <motion.div variants={item} className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-slate-900">Dernières vidéos</h2>
-          <Link
-            to="/videos"
-            className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 transition hover:text-indigo-700"
-          >
-            Voir tout <ArrowRight size={14} />
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="section-title">Vidéos récentes</h2>
+          <Link to="/videos" className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900">
+            Tout voir <ArrowRight size={13} />
           </Link>
         </div>
 
-        {latest.length === 0 ? (
-          <div className="panel-surface flex flex-col items-center justify-center py-16 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100">
-              <Film size={24} className="text-slate-400" />
-            </div>
-            <h3 className="mt-4 text-base font-semibold text-slate-900">Aucune vidéo encore</h3>
-            <p className="mt-1 max-w-sm text-sm text-slate-500">
-              Ajoute ta première vidéo YouTube pour commencer à générer des clips verticaux.
-            </p>
-            <button
-              className="action-button-primary mt-5"
-              onClick={() => setOpen(true)}
-            >
-              <Plus size={16} />
-              Ajouter une vidéo
-            </button>
-          </div>
-        ) : (
-          <div className="grid gap-3">
-            {latest.map((v) => (
-              <Link
-                key={v.id}
-                to={`/videos/${v.id}`}
-                className="panel-surface flex items-center gap-4 p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-200"
-              >
-                <div className="flex h-14 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100">
-                  <Film size={20} className="text-slate-400" />
+        {videosQuery.isLoading ? (
+          <div className="card divide-y divide-zinc-100">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex items-center gap-4 p-3">
+                <div className="skeleton h-12 w-20" />
+                <div className="flex-1 space-y-2">
+                  <div className="skeleton h-3 w-2/3" />
+                  <div className="skeleton h-3 w-1/4" />
                 </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-sm font-semibold text-slate-900">
-                    {v.title || v.source_url}
-                  </h3>
-                  <div className="mt-1 flex items-center gap-3 text-xs text-slate-500">
-                    <span className="flex items-center gap-1">
-                      <Clock size={12} />
-                      {new Date(v.created_at).toLocaleDateString('fr-FR', {
-                        day: 'numeric',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                    <span className="capitalize">{v.platform || 'Inconnu'}</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <StatusBadge status={v.status} />
-                  <ArrowRight size={16} className="text-slate-300" />
-                </div>
-              </Link>
+              </div>
             ))}
           </div>
+        ) : latest.length === 0 ? (
+          <EmptyState icon={Film} title="Aucune vidéo pour l’instant">
+            Colle une URL ci-dessus ou appuie sur <span className="kbd">N</span>.
+          </EmptyState>
+        ) : (
+          <ul className="card divide-y divide-zinc-100">
+            {latest.map((v) => (
+              <li key={v.id}>
+                <Link to={`/videos/${v.id}`} className="flex items-center gap-4 p-3 transition hover:bg-zinc-50">
+                  <VideoThumb video={v} className="w-20 sm:w-28" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-zinc-900">{v.title || v.source_url}</div>
+                    <div className="mt-1 flex items-center gap-3 text-xs text-zinc-500">
+                      <span>{formatDate(v.created_at)}</span>
+                      <span>{v.clips_count || 0} clips</span>
+                    </div>
+                    {isRunning(v.status) && (
+                      <div className="mt-2 h-1 w-40 overflow-hidden rounded-full bg-zinc-100">
+                        <div className="h-full bg-zinc-900 transition-[width]" style={{ width: `${v.progress_percentage || 0}%` }} />
+                      </div>
+                    )}
+                  </div>
+                  <StatusBadge status={v.status} />
+                </Link>
+              </li>
+            ))}
+          </ul>
         )}
-      </motion.div>
-
-      {open && (
-        <AddVideoModal
-          onClose={() => setOpen(false)}
-          onSuccess={handleSuccess}
-          onVideoCreated={handleVideoCreated}
-        />
-      )}
-
-      {downloadingVideoId && (
-        <Suspense fallback={<div>Chargement...</div>}>
-          <DownloadProgressModal
-            videoId={downloadingVideoId}
-            onClose={() => setDownloadingVideoId(null)}
-            onComplete={handleProgressComplete}
-          />
-        </Suspense>
-      )}
-    </motion.div>
+      </section>
+    </div>
   )
 }

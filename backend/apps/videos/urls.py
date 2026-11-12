@@ -9,6 +9,7 @@ from .views import (
     VideoDeleteView,
     VideoStepActionView,
     ClipDetailView,
+    ClipListView,
     ClipEditDetailView,
     ClipEditBatchUpdateView,
     ClipRegenerateView,
@@ -17,6 +18,8 @@ from .views import (
     VideoProgressView,
     VideoCancelDownloadView,
     VideoGenerateClipsView,
+    VideoTranscriptImportView,
+    VideoTranscriptionAudioView,
 )
 
 urlpatterns = [
@@ -31,6 +34,9 @@ urlpatterns = [
         path('<uuid:pk>/progress/', VideoProgressView.as_view(), name='video-progress'),
         path('<uuid:pk>/cancel/', VideoCancelDownloadView.as_view(), name='video-cancel'),
         path('<uuid:pk>/clips/generate/', VideoGenerateClipsView.as_view(), name='video-generate-clips'),
+    path('<uuid:pk>/transcript/import/', VideoTranscriptImportView.as_view(), name='video-transcript-import'),
+    path('<uuid:pk>/transcript/audio/', VideoTranscriptionAudioView.as_view(), name='video-transcript-audio'),
+    path('clips/', ClipListView.as_view(), name='clip-list'),
     path('clips/<int:pk>/', ClipDetailView.as_view(), name='clip-detail'),
     path('clips/<int:clip_id>/edit/', ClipEditDetailView.as_view(), name='clip-edit-detail'),
     path('clips/<int:pk>/regenerate/', ClipRegenerateView.as_view(), name='clip-regenerate'),

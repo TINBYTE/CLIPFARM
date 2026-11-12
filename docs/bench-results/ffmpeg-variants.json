@@ -1,0 +1,51 @@
+{
+  "source": "media/videos/raw/qlw8GQkFrLU/اليوم كان نهار كارثي على عمر تيستو_qlw8GQkFrLU.webm",
+  "start": 300.0,
+  "duration": 30.0,
+  "results": [
+    {
+      "variant": "A_actuel_2_passes",
+      "seconds": 42.7,
+      "size_mb": 1.68,
+      "note": "découpe 16.5s + rendu 26.2s"
+    },
+    {
+      "variant": "B_1_passe_meme_graphe",
+      "seconds": 35.7,
+      "size_mb": 1.68,
+      "note": "supprime le double encodage"
+    },
+    {
+      "variant": "C_1_passe_flou_basse_res_medium",
+      "seconds": 30.65,
+      "size_mb": 1.66,
+      "note": "référence qualité pour D/E/F"
+    },
+    {
+      "variant": "D_idem_preset_fast",
+      "seconds": 24.48,
+      "size_mb": 1.58,
+      "note": "preset fast crf 20",
+      "ssim_vs_ref": 0.998254
+    },
+    {
+      "variant": "E_idem_preset_veryfast",
+      "seconds": 19.03,
+      "size_mb": 1.35,
+      "note": "preset veryfast crf 20",
+      "ssim_vs_ref": 0.997457
+    },
+    {
+      "variant": "F_apercu_ultrafast_540p",
+      "seconds": 8.33,
+      "size_mb": 1.46,
+      "note": "preset ultrafast crf 26"
+    },
+    {
+      "variant": "G_decoupe_stream_copy",
+      "seconds": 0.16,
+      "size_mb": 1.54,
+      "note": "coupe sur image-clé, pas de ré-encodage"
+    }
+  ]
+}

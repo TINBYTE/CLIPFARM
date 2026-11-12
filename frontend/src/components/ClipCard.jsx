@@ -1,107 +1,91 @@
-import React from 'react'
-import { motion } from 'framer-motion'
-import {
-  Download,
-  Sparkles,
-  Trash2,
-  Film,
-  Clock,
-} from 'lucide-react'
+import React, { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Download, Sparkles, Trash2, Copy, Check, Paintbrush, Film } from 'lucide-react'
 import StatusBadge from './StatusBadge'
-import client from '../api/client'
+import { mediaUrl } from '../api/videos'
+import { downloadClipUrl } from '../api/clips'
+import { formatDuration } from './ui'
 
-const mediaBase = (client.defaults.baseURL || '').replace('/api', '')
+const clipState = (clip) => (clip.status === 'rendering' ? 'rendering' : clip.status === 'error' ? 'error' : clip.is_rendered ? 'rendered' : 'cut')
 
-const ClipCard = ({ clip, onDownload, onRegenerate, onDelete, compact = false }) => {
-  const videoSrc = clip.video_url ? `${mediaBase}${clip.video_url}` : null
-  const duration = clip.metadata?.duration ? Math.round(clip.metadata.duration) : null
+/**
+ * Carte de clip : vidéo 9:16, titre, hashtags copiables (A3-23),
+ * téléchargement direct sans nouvel onglet (A3-22), accès à l'éditeur.
+ */
+export default function ClipCard({ clip, index, videoId, onRegenerate, onDelete }) {
+  const [copied, setCopied] = useState(false)
+  const src = mediaUrl(clip.video_url)
+  const hashtags = Array.isArray(clip.ai_hashtags) ? clip.ai_hashtags : []
+  const editorVideoId = videoId || clip.video_id
+
+  const copyHashtags = async () => {
+    try {
+      await navigator.clipboard.writeText(hashtags.map((h) => (String(h).startsWith('#') ? h : `#${h}`)).join(' '))
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch {
+      /* presse-papiers indisponible */
+    }
+  }
 
   return (
-    <motion.div
-      whileHover={{ y: -2 }}
-      transition={{ type: 'spring', stiffness: 400, damping: 22 }}
-      className="panel-surface flex flex-col overflow-hidden"
-    >
-      {/* Video preview */}
-      <div
-        className={`relative w-full overflow-hidden bg-slate-100 ${
-          compact ? 'aspect-[9/16] max-h-40' : 'aspect-[9/16]'
-        }`}
-      >
-        {videoSrc ? (
-          <video
-            src={videoSrc}
-            controls
-            className="h-full w-full object-contain"
-            preload="metadata"
-          />
+    <article className="card group flex flex-col overflow-hidden">
+      <div className="relative aspect-[9/16] w-full bg-zinc-100">
+        {src ? (
+          <video src={`${src}#t=0.5`} controls preload="metadata" className="h-full w-full bg-black object-contain" />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-slate-400">
-            <Film size={24} />
-            <span className="text-[10px] font-bold uppercase tracking-[0.2em]">Clip</span>
+          <div className="flex h-full items-center justify-center text-zinc-400">
+            <Film size={22} />
           </div>
         )}
-
-        {/* Duration badge */}
-        {duration && (
-          <div className="absolute bottom-2 right-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
-            <span className="flex items-center gap-1">
-              <Clock size={9} />
-              {duration}s
-            </span>
-          </div>
-        )}
+        <div className="pointer-events-none absolute left-2 top-2">
+          <StatusBadge status={clipState(clip)} size="sm" className="bg-white/90 backdrop-blur" />
+        </div>
       </div>
 
-      {/* Content */}
-      <div className="flex flex-1 flex-col p-4">
-        <div className="flex items-start justify-between gap-2">
-          <h4 className="line-clamp-2 text-sm font-bold text-slate-900">
-            {clip.ai_title || 'Clip sans titre'}
-          </h4>
+      <div className="flex flex-1 flex-col gap-2 p-3.5">
+        <h4 className="line-clamp-2 min-h-[2.25rem] text-[13px] font-medium leading-snug text-zinc-900">
+          {clip.ai_title || `Clip ${index != null ? index + 1 : clip.id}`}
+        </h4>
+        <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+          <span className="tabular-nums">{formatDuration(clip.metadata?.duration)}</span>
+          {hashtags.length > 0 && (
+            <button className="inline-flex min-w-0 items-center gap-1 truncate hover:text-zinc-700" onClick={copyHashtags} title="Copier les hashtags">
+              {copied ? <Check size={11} /> : <Copy size={11} />}
+              <span className="truncate">{hashtags.slice(0, 3).map((h) => (String(h).startsWith('#') ? h : `#${h}`)).join(' ')}</span>
+            </button>
+          )}
         </div>
 
-        {clip.file_path && (
-          <p
-            className="mt-1.5 line-clamp-1 text-[10px] font-medium text-slate-400"
-            title={clip.file_path}
+        <div className="mt-auto flex items-center gap-1 pt-1">
+          {editorVideoId && (
+            <Link to={`/videos/${editorVideoId}/editor?clip=${clip.id}`} className="action-button-secondary btn-sm flex-1">
+              <Paintbrush size={13} />
+              Éditer
+            </Link>
+          )}
+          <a
+            className={`icon-button ${clip.is_rendered ? '' : 'pointer-events-none opacity-40'}`}
+            href={clip.is_rendered ? downloadClipUrl(clip.id) : undefined}
+            download
+            aria-disabled={!clip.is_rendered}
+            aria-label="Télécharger"
+            title={clip.is_rendered ? 'Télécharger' : 'Pas encore rendu'}
           >
-            {clip.file_path}
-          </p>
-        )}
-
-        <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-          <StatusBadge status={clip.status} size="sm" />
-
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => onDownload(clip)}
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-              title="Télécharger"
-            >
-              <Download size={14} />
+            <Download size={15} />
+          </a>
+          {onRegenerate && (
+            <button className="icon-button" onClick={() => onRegenerate(clip)} aria-label="Regénérer titre et hashtags" title="Regénérer titre et hashtags">
+              <Sparkles size={15} />
             </button>
-            <button
-              onClick={() => onRegenerate(clip)}
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-amber-50 hover:text-amber-600"
-              title="Regénérer les metadata"
-            >
-              <Sparkles size={14} />
+          )}
+          {onDelete && (
+            <button className="icon-button hover:!bg-rose-50 hover:!text-rose-600" onClick={() => onDelete(clip)} aria-label="Supprimer" title="Supprimer">
+              <Trash2 size={15} />
             </button>
-            {onDelete && (
-              <button
-                onClick={() => onDelete(clip)}
-                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                title="Supprimer"
-              >
-                <Trash2 size={14} />
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </div>
-    </motion.div>
+    </article>
   )
 }
-
-export default ClipCard

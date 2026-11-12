@@ -1,66 +1,56 @@
 import React, { Suspense, lazy } from 'react'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate, Link, useParams } from 'react-router-dom'
 import Layout from './components/Layout'
+import { Spinner, EmptyState } from './components/ui'
+import { Compass } from 'lucide-react'
 
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Videos = lazy(() => import('./pages/Videos'))
 const VideoDetail = lazy(() => import('./pages/VideoDetail'))
 const Clips = lazy(() => import('./pages/Clips'))
-const BatchClipEditor = lazy(() => import('./pages/BatchClipEditor'))
+const ClipEditor = lazy(() => import('./pages/ClipEditor'))
 
 const PageLoader = () => (
-  <div className="flex h-96 items-center justify-center">
-    <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-slate-900" />
+  <div className="flex h-72 items-center justify-center">
+    <Spinner size={20} />
   </div>
 )
 
-function App() {
+const page = (element) => <Suspense fallback={<PageLoader />}>{element}</Suspense>
+
+function LegacyEditorRedirect() {
+  const { videoId } = useParams()
+  return <Navigate to={`/videos/${videoId}/editor`} replace />
+}
+
+function NotFound() {
+  return (
+    <EmptyState
+      icon={Compass}
+      title="Page introuvable"
+      action={
+        <Link to="/" className="action-button-secondary btn-sm">
+          Retour au tableau de bord
+        </Link>
+      }
+    >
+      Cette adresse ne correspond à aucune page.
+    </EmptyState>
+  )
+}
+
+export default function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route
-          path="/"
-          element={
-            <Suspense fallback={<PageLoader />}>
-              <Dashboard />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/videos"
-          element={
-            <Suspense fallback={<PageLoader />}>
-              <Videos />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/videos/:id"
-          element={
-            <Suspense fallback={<PageLoader />}>
-              <VideoDetail />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/clips"
-          element={
-            <Suspense fallback={<PageLoader />}>
-              <Clips />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/videos/:videoId/clips/batch-editor"
-          element={
-            <Suspense fallback={<PageLoader />}>
-              <BatchClipEditor />
-            </Suspense>
-          }
-        />
+        <Route path="/" element={page(<Dashboard />)} />
+        <Route path="/videos" element={page(<Videos />)} />
+        <Route path="/videos/:id" element={page(<VideoDetail />)} />
+        <Route path="/videos/:videoId/editor" element={page(<ClipEditor />)} />
+        <Route path="/videos/:videoId/clips/batch-editor" element={<LegacyEditorRedirect />} />
+        <Route path="/clips" element={page(<Clips />)} />
+        <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
   )
 }
-
-export default App

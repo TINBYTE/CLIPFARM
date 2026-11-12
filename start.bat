@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 setlocal
 
 cd /d "%~dp0"
@@ -14,13 +15,17 @@ set "PYTHON_CMD=python"
 set "CELERY_CMD=celery"
 set "CAN_RUN_CELERY=0"
 
-echo [1/6] Verification de Python...
-if exist "%BACKEND_DIR%\venv\Scripts\python.exe" (
+echo [1/7] Verification de Python...
+rem Environnement virtuel : .venv a la racine (prioritaire), sinon backend\venv.
+if exist "%CD%\.venv\Scripts\python.exe" (
+    set "PYTHON_CMD=%CD%\.venv\Scripts\python.exe"
+    set "CELERY_CMD=%CD%\.venv\Scripts\celery.exe"
+) else if exist "%BACKEND_DIR%\venv\Scripts\python.exe" (
     set "PYTHON_CMD=%BACKEND_DIR%\venv\Scripts\python.exe"
     set "CELERY_CMD=%BACKEND_DIR%\venv\Scripts\celery.exe"
 )
 
-where "%PYTHON_CMD%" >nul 2>nul
+"%PYTHON_CMD%" --version >nul 2>nul
 if errorlevel 1 (
     echo [ERREUR] Python est introuvable. Installe Python ou cree "%BACKEND_DIR%\venv".
     pause
@@ -28,7 +33,7 @@ if errorlevel 1 (
 )
 echo [OK] Python detecte.
 
-echo [2/6] Verification des dossiers projet...
+echo [2/7] Verification des dossiers projet...
 if not exist "%BACKEND_DIR%\manage.py" (
     echo [ERREUR] Backend introuvable dans "%BACKEND_DIR%".
     pause
@@ -41,7 +46,7 @@ if not exist "%FRONTEND_DIR%\package.json" (
 )
 echo [OK] Dossiers OK.
 
-echo [3/6] Verification de npm...
+echo [3/7] Verification de npm...
 where npm >nul 2>nul
 if errorlevel 1 (
     echo [ERREUR] npm est introuvable. Installe Node.js puis relance ce script.
@@ -49,9 +54,13 @@ if errorlevel 1 (
     exit /b 1
 )
 echo [OK] npm detecte.
+if not exist "%FRONTEND_DIR%\node_modules\vite" (
+    echo [INFO] Installation des dependances frontend...
+    pushd "%FRONTEND_DIR%" && call npm install && popd
+)
 
-echo [4/6] Verification de Redis/Celery...
-where "%CELERY_CMD%" >nul 2>nul
+echo [4/7] Verification de Redis/Celery...
+"%CELERY_CMD%" --version >nul 2>nul
 if not errorlevel 1 (
     "%PYTHON_CMD%" -c "import redis; r=redis.Redis(host='localhost', port=6379, db=0, socket_connect_timeout=1); r.ping()" >nul 2>nul
     if not errorlevel 1 (
@@ -64,7 +73,19 @@ if not errorlevel 1 (
     echo [INFO] Celery indisponible — mode local sans broker.
 )
 
-echo [5/6] Demarrage des services...
+echo [5/7] Migrations de la base de donnees...
+pushd "%BACKEND_DIR%"
+"%PYTHON_CMD%" manage.py migrate --noinput
+if errorlevel 1 (
+    popd
+    echo [ERREUR] Les migrations ont echoue : verifie PostgreSQL et le fichier .env.
+    pause
+    exit /b 1
+)
+popd
+echo [OK] Base de donnees a jour.
+
+echo [6/7] Demarrage des services...
 start "CLIPFARM Django" cmd /k "cd /d "%BACKEND_DIR%" && echo [Django] Demarrage... && "%PYTHON_CMD%" manage.py runserver"
 timeout /t 2 >nul
 
@@ -78,7 +99,7 @@ if "%CAN_RUN_CELERY%"=="1" (
 timeout /t 2 >nul
 start "CLIPFARM Frontend" cmd /k "cd /d "%FRONTEND_DIR%" && echo [Frontend] Demarrage... && npm run dev"
 
-echo [6/6] Ouverture de la fenetre de logs...
+echo [7/7] Ouverture de la fenetre de logs...
 timeout /t 2 >nul
 set "LOG_FILE=%BACKEND_DIR%\logs\clipfarm.log"
 if not exist "%LOG_FILE%" type nul > "%LOG_FILE%"

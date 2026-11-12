@@ -1,114 +1,35 @@
 import React from 'react'
-import clsx from 'clsx'
-import {
-  Loader2,
-  Clock,
-  Download,
-  CheckCircle2,
-  AlertCircle,
-  XCircle,
-} from 'lucide-react'
+import { cn } from '../lib/utils'
 
+/* Libellés français uniques pour vidéos et clips (A3-28). */
 const STATUS_CONFIG = {
-  downloading: {
-    label: 'Téléchargement',
-    class: 'bg-amber-50 text-amber-700 ring-amber-500/20',
-    icon: Download,
-    animate: true,
-  },
-  processing: {
-    label: 'Traitement',
-    class: 'bg-amber-50 text-amber-700 ring-amber-500/20',
-    icon: Loader2,
-    animate: true,
-  },
-  transcribing: {
-    label: 'Transcription',
-    class: 'bg-amber-50 text-amber-700 ring-amber-500/20',
-    icon: Loader2,
-    animate: true,
-  },
-  analyzing: {
-    label: 'Analyse',
-    class: 'bg-amber-50 text-amber-700 ring-amber-500/20',
-    icon: Loader2,
-    animate: true,
-  },
-  rendering: {
-    label: 'Rendu',
-    class: 'bg-amber-50 text-amber-700 ring-amber-500/20',
-    icon: Loader2,
-    animate: true,
-  },
-  meta_generating: {
-    label: 'Metadata',
-    class: 'bg-amber-50 text-amber-700 ring-amber-500/20',
-    icon: Loader2,
-    animate: true,
-  },
-  pending: {
-    label: 'En attente',
-    class: 'bg-slate-100 text-slate-600 ring-slate-500/10',
-    icon: Clock,
-    animate: false,
-  },
-  downloaded: {
-    label: 'Téléchargée',
-    class: 'bg-cyan-50 text-cyan-700 ring-cyan-500/20',
-    icon: Download,
-    animate: false,
-  },
-  done: {
-    label: 'Prête',
-    class: 'bg-emerald-50 text-emerald-700 ring-emerald-500/20',
-    icon: CheckCircle2,
-    animate: false,
-  },
-  rendered: {
-    label: 'Rendu',
-    class: 'bg-emerald-50 text-emerald-700 ring-emerald-500/20',
-    icon: CheckCircle2,
-    animate: false,
-  },
-  error: {
-    label: 'Erreur',
-    class: 'bg-rose-50 text-rose-700 ring-rose-500/20',
-    icon: AlertCircle,
-    animate: false,
-  },
-  cancelled: {
-    label: 'Annulée',
-    class: 'bg-slate-100 text-slate-500 ring-slate-500/10',
-    icon: XCircle,
-    animate: false,
-  },
+  pending: { label: 'En attente', dot: 'bg-zinc-400', tone: 'bg-zinc-100 text-zinc-600' },
+  downloading: { label: 'Téléchargement', dot: 'bg-amber-500 animate-pulse', tone: 'bg-amber-50 text-amber-700' },
+  downloaded: { label: 'Source prête', dot: 'bg-sky-500', tone: 'bg-sky-50 text-sky-700' },
+  processing: { label: 'En cours', dot: 'bg-amber-500 animate-pulse', tone: 'bg-amber-50 text-amber-700' },
+  rendering: { label: 'Rendu en cours', dot: 'bg-amber-500 animate-pulse', tone: 'bg-amber-50 text-amber-700' },
+  rendered: { label: 'Prêt', dot: 'bg-emerald-500', tone: 'bg-emerald-50 text-emerald-700' },
+  done: { label: 'Terminé', dot: 'bg-emerald-500', tone: 'bg-emerald-50 text-emerald-700' },
+  cut: { label: 'À rendre', dot: 'bg-zinc-400', tone: 'bg-zinc-100 text-zinc-600' },
+  error: { label: 'Erreur', dot: 'bg-rose-500', tone: 'bg-rose-50 text-rose-700' },
+  cancelled: { label: 'Arrêtée', dot: 'bg-zinc-400', tone: 'bg-zinc-100 text-zinc-500' },
 }
 
-const StatusBadge = ({ status, size = 'md' }) => {
-  const normalized = (status || '').toLowerCase()
-  const config = STATUS_CONFIG[normalized] || STATUS_CONFIG.pending
-  const Icon = config.icon
+export const statusLabel = (status) => (STATUS_CONFIG[(status || '').toLowerCase()] || STATUS_CONFIG.pending).label
 
-  const sizeClass = size === 'sm'
-    ? 'px-2 py-0.5 text-[10px] gap-1'
-    : 'px-2.5 py-1 text-xs gap-1.5'
-
+export default function StatusBadge({ status, size = 'md', className }) {
+  const config = STATUS_CONFIG[(status || '').toLowerCase()] || STATUS_CONFIG.pending
   return (
     <span
-      className={clsx(
-        'inline-flex items-center rounded-full font-semibold ring-1',
-        sizeClass,
-        config.class
+      className={cn(
+        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md font-medium',
+        size === 'sm' ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-0.5 text-xs',
+        config.tone,
+        className
       )}
     >
-      <Icon
-        size={size === 'sm' ? 10 : 12}
-        strokeWidth={2.5}
-        className={config.animate ? 'animate-spin' : ''}
-      />
+      <span className={cn('h-1.5 w-1.5 rounded-full', config.dot)} />
       {config.label}
     </span>
   )
 }
-
-export default StatusBadge

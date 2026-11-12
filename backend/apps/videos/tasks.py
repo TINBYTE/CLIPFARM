@@ -1,4 +1,5 @@
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -104,6 +105,12 @@ except Exception:
     IMAGEIO_FFMPEG_AVAILABLE = False
 
 
+TRANSCRIPT_IMPORT_REQUIRED_MESSAGE = (
+    'Mode « transcription externe » : importe d’abord la transcription '
+    '(fichier SRT/VTT/TXT/JSON ou texte collé), puis relance.'
+)
+
+
 def broker_is_available():
     broker_url = getattr(settings, 'CELERY_BROKER_URL', '')
     if not broker_url:
@@ -185,6 +192,41 @@ def build_ydl_options(outtmpl=None, allow_subtitles=True, quiet=True):
             'subtitlesformat': 'vtt/best',
         })
     return options
+
+
+MEDIA_PATTERNS = ('*.mp4', '*.mkv', '*.webm')
+
+# Preset de la découpe intermédiaire (aperçu avant rendu). Le rendu final relit
+# la source d'origine : ce fichier n'est donc jamais ré-encodé une 2e fois.
+CUT_PRESET = os.environ.get('CLIPFARM_CUT_PRESET', 'ultrafast')
+CUT_CRF = os.environ.get('CLIPFARM_CUT_CRF', '18')
+
+
+def find_media_file(directory):
+    """Premier fichier vidéo d'un dossier de téléchargement, ou None."""
+    if not directory:
+        return None
+    directory = Path(directory)
+    for pattern in MEDIA_PATTERNS:
+        found = sorted(directory.glob(pattern))
+        if found:
+            return found[0]
+    return None
+
+
+def retry_or_fail(task, exc, payload=None):
+    """Relance différée sous un vrai worker Celery, échec simple sinon.
+
+    Sans broker les tâches sont exécutées avec ``.apply()`` : ``self.retry``
+    rejouerait alors la tâche immédiatement, jusqu'à 3 fois de suite (17 min de
+    transcription perdues à chaque fois sur un portable).
+    """
+    request = task.request
+    if getattr(request, 'is_eager', False) or getattr(request, 'called_directly', True):
+        result = {'error': str(exc)}
+        result.update(payload or {})
+        return result
+    raise task.retry(exc=exc, countdown=60, max_retries=3)
 
 
 def check_cancel_requested(video, step_name=None):
@@ -507,33 +549,7 @@ def transcribe_video_task(self, video_pk, model_size='tiny'):
         else:
             raise RuntimeError('faster-whisper not available and no .vtt to parse')
 
-        # persist segments to DB and write files
-        with transaction.atomic():
-            Segment.objects.filter(video=video).delete()
-            for s in segments:
-                Segment.objects.create(video=video, start=s['start'], end=s['end'], text=s['text'])
-
-        # write transcripts
-        txt_file = transcripts_dir / 'transcript.txt'
-        json_file = transcripts_dir / 'transcript.json'
-        vtt_file = transcripts_dir / 'transcript.vtt'
-
-        with txt_file.open('w', encoding='utf-8') as f_txt, json_file.open('w', encoding='utf-8') as f_json, vtt_file.open('w', encoding='utf-8') as f_vtt:
-            f_vtt.write('WEBVTT\n\n')
-            for idx, s in enumerate(segments, start=1):
-                f_txt.write(s['text'].strip() + '\n')
-            f_json.write(json.dumps(segments, ensure_ascii=False, indent=2))
-            # write VTT blocks
-            for s in segments:
-                start_h = _format_timestamp(s['start'])
-                end_h = _format_timestamp(s['end'])
-                f_vtt.write(f"{start_h} --> {end_h}\n{s['text'].strip()}\n\n")
-
-        video.metadata = video.metadata or {}
-        video.metadata['transcript_path'] = str(transcripts_dir)
-        video.status = 'downloaded'
-        video.updated_at = timezone.now()
-        video.save()
+        save_transcript_segments(video, segments, source='whisper' if not vtt_files else 'youtube-vtt')
 
         logger.info('[Pipeline] Step 2/5 — Transcription finished for video %s (%s segments)', video_pk, len(segments))
         return {'status': 'transcribed', 'segments': len(segments)}
@@ -545,10 +561,100 @@ def transcribe_video_task(self, video_pk, model_size='tiny'):
         video.metadata['transcribe_exception'] = str(e)
         video.updated_at = timezone.now()
         video.save()
+        return retry_or_fail(self, e, {'step': 'transcribe'})
+
+
+# --------------------------------------------------------------------------- transcription : helpers partagés
+
+TRANSCRIPT_ERROR_KEYS = ('transcribe_error', 'transcribe_exception', 'pipeline_exception')
+
+
+def transcripts_dir_for(video) -> Path:
+    path = Path(settings.MEDIA_ROOT) / 'videos' / 'transcripts' / (video.video_id or str(video.id))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def save_transcript_segments(video, segments, source='whisper', extra_metadata=None):
+    """Enregistre les segments (BD + transcript.txt/json/vtt).
+
+    Utilisé par Whisper local, par les sous-titres YouTube et par l'import
+    d'une transcription faite sur un site externe.
+    """
+    transcripts_dir = transcripts_dir_for(video)
+    with transaction.atomic():
+        Segment.objects.filter(video=video).delete()
+        Segment.objects.bulk_create([
+            Segment(video=video, start=s['start'], end=s['end'], text=(s['text'] or '').strip(), language=video.language or '')
+            for s in segments
+        ], batch_size=500)
+
+    (transcripts_dir / 'transcript.txt').write_text(
+        ''.join((s['text'] or '').strip() + '\n' for s in segments), encoding='utf-8')
+    (transcripts_dir / 'transcript.json').write_text(
+        json.dumps(segments, ensure_ascii=False, indent=2), encoding='utf-8')
+    with (transcripts_dir / 'transcript.vtt').open('w', encoding='utf-8') as f_vtt:
+        f_vtt.write('WEBVTT\n\n')
+        for s in segments:
+            f_vtt.write(f"{_format_timestamp(s['start'])} --> {_format_timestamp(s['end'])}\n{(s['text'] or '').strip()}\n\n")
+
+    video.refresh_from_db(fields=['metadata'])
+    video.metadata = video.metadata or {}
+    for key in TRANSCRIPT_ERROR_KEYS:
+        video.metadata.pop(key, None)
+    video.metadata['transcript_path'] = str(transcripts_dir)
+    video.metadata['transcript_source'] = source
+    video.metadata['transcript_segments'] = len(segments)
+    if extra_metadata:
+        video.metadata.update(extra_metadata)
+    video.status = 'downloaded'
+    video.updated_at = timezone.now()
+    video.save(update_fields=['metadata', 'status', 'updated_at'])
+    return transcripts_dir
+
+
+def get_video_duration(video):
+    """Durée en secondes : métadonnées yt-dlp, sinon lecture de l'en-tête par ffmpeg."""
+    meta = video.metadata or {}
+    if meta.get('duration'):
         try:
-            raise
-        except Exception as exc:
-            raise self.retry(exc=exc, countdown=60, max_retries=3)
+            return float(meta['duration'])
+        except (TypeError, ValueError):
+            pass
+    media = find_media_file(Path(video.downloads_path)) if video.downloads_path else None
+    if not media:
+        return None
+    try:
+        proc = subprocess.run([resolve_ffmpeg_binary(), '-hide_banner', '-i', str(media)],
+                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
+        match = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', proc.stderr or '')
+        if match:
+            h, m, s = match.groups()
+            return int(h) * 3600 + int(m) * 60 + float(s)
+    except Exception:
+        logger.exception('Lecture de la durée impossible pour %s', media)
+    return None
+
+
+def extract_audio_for_upload(video) -> Path:
+    """Extrait un MP3 mono léger (~0,5 Mo/min) à envoyer sur un site de transcription.
+
+    Le fichier est mis en cache dans le dossier des transcriptions.
+    """
+    media = find_media_file(Path(video.downloads_path)) if video.downloads_path else None
+    if not media:
+        raise FileNotFoundError('Aucune vidéo téléchargée : lance d’abord l’étape Télécharger.')
+    out_path = transcripts_dir_for(video) / 'audio_for_transcription.mp3'
+    if out_path.exists() and out_path.stat().st_mtime >= media.stat().st_mtime and out_path.stat().st_size > 0:
+        return out_path
+    tmp_path = out_path.with_suffix('.tmp.mp3')
+    cmd = [resolve_ffmpeg_binary(), '-hide_banner', '-loglevel', 'error', '-y', '-i', str(media),
+           '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '64k', str(tmp_path)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=900)
+    if proc.returncode != 0 or not tmp_path.exists():
+        raise RuntimeError(f'Extraction audio échouée : {(proc.stderr or "").strip()[-400:]}')
+    tmp_path.replace(out_path)
+    return out_path
 
 
 def _format_timestamp(seconds: float) -> str:
@@ -592,20 +698,43 @@ def _escape_filter_path(path_value: str | Path) -> str:
     return Path(path_value).resolve().as_posix().replace(':', '\\:')
 
 
+CAPTION_CHUNK_CHARS = 28  # même découpage que l'aperçu de l'éditeur
+
+
+def _caption_chunks(text: str, start: float, end: float, max_len: int = CAPTION_CHUNK_CHARS):
+    """Découpe un segment en lignes courtes, temps répartis au prorata des caractères."""
+    words = (text or '').split()
+    chunks, current = [], ''
+    for word in words:
+        candidate = f'{current} {word}'.strip()
+        if current and len(candidate) > max_len:
+            chunks.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    total = sum(len(c) for c in chunks) or 1
+    position = start
+    for chunk in chunks:
+        length = (end - start) * len(chunk) / total
+        yield chunk, position, position + length
+        position += length
+
+
 def _build_clip_ass_captions(clip, edit_settings: dict) -> str | None:
-    transcript_path = None
-    video_metadata = clip.video.metadata or {}
-    transcript_root = video_metadata.get('transcript_path')
-    if transcript_root:
-        transcript_path = Path(transcript_root) / 'transcript.vtt'
-
-    if not transcript_path or not transcript_path.exists() or not WEBVTT_AVAILABLE:
-        return None
-
-    start_offset = float(getattr(getattr(clip, 'moment', None), 'start_time', 0.0) or 0.0)
-    end_offset = float(getattr(getattr(clip, 'moment', None), 'end_time', 0.0) or 0.0)
-    if end_offset <= start_offset:
-        end_offset = start_offset + 5.0
+    clip_meta = clip.metadata or {}
+    speed = float(edit_settings.get('speed_factor') or 1.0) if edit_settings.get('speed_enabled') else 1.0
+    speed = max(0.5, min(speed, 2.0))
+    if clip_meta.get('start_offset') is not None and clip_meta.get('cut_duration'):
+        # Fenêtre réellement découpée dans la source (centrée sur le moment).
+        start_offset = float(clip_meta['start_offset'])
+        end_offset = start_offset + float(clip_meta['cut_duration'])
+    else:
+        start_offset = float(getattr(getattr(clip, 'moment', None), 'start_time', 0.0) or 0.0)
+        end_offset = float(getattr(getattr(clip, 'moment', None), 'end_time', 0.0) or 0.0)
+        if end_offset <= start_offset:
+            end_offset = start_offset + 5.0
 
     caption_style = str(edit_settings.get('captions_style') or 'bold_bottom').lower()
     font_size = int(edit_settings.get('captions_font_size') or 48)
@@ -642,22 +771,22 @@ def _build_clip_ass_captions(clip, edit_settings: dict) -> str | None:
     ]
 
     clip_lines = []
-    for cue in webvtt.read(str(transcript_path)):
-        cue_start = float(cue.start_in_seconds)
-        cue_end = float(cue.end_in_seconds)
-        if cue_end <= start_offset or cue_start >= end_offset:
-            continue
-        local_start = max(0.0, cue_start - start_offset)
-        local_end = max(local_start + 0.1, min(cue_end, end_offset) - start_offset)
-        text = (cue.text or '').strip().replace('\n', r'\N')
-        if not text:
-            continue
-        clip_lines.append(
-            'Dialogue: 0,'
-            f'{_format_ass_timestamp(local_start)},'
-            f'{_format_ass_timestamp(local_end)},'
-            f'Default,,0,0,0,,{text}'
-        )
+    # A1-25 : segments lus en base (plus de relecture du VTT pour chaque clip).
+    segments = Segment.objects.filter(video=clip.video, start__lt=end_offset, end__gt=start_offset).order_by('start')
+    for segment in segments:
+        for text, cue_start, cue_end in _caption_chunks(segment.text, float(segment.start), float(segment.end)):
+            if cue_end <= start_offset or cue_start >= end_offset:
+                continue
+            # Temps exprimés dans le clip final (après changement de vitesse).
+            local_start = max(0.0, cue_start - start_offset) / speed
+            local_end = max(local_start + 0.1, (min(cue_end, end_offset) - start_offset) / speed)
+            text = text.replace('{', '(').replace('}', ')')
+            clip_lines.append(
+                'Dialogue: 0,'
+                f'{_format_ass_timestamp(local_start)},'
+                f'{_format_ass_timestamp(local_end)},'
+                f'Default,,0,0,0,,{text}'
+            )
 
     if not clip_lines:
         fallback_text = (
@@ -677,7 +806,9 @@ def _build_clip_ass_captions(clip, edit_settings: dict) -> str | None:
     if not clip_lines:
         return None
 
-    ass_path = Path(tempfile.gettempdir()) / f'clipfarm_{clip.pk}_captions.ass'
+    ass_dir = Path(tempfile.gettempdir()) / 'clipfarm'
+    ass_dir.mkdir(exist_ok=True)
+    ass_path = ass_dir / f'clip_{clip.pk}_captions.ass'
     ass_path.write_text('\n'.join(lines + clip_lines), encoding='utf-8')
     return str(ass_path)
 
@@ -716,7 +847,11 @@ def analyze_moments_task(self, video_pk, window_size=5, top_k=5):
         nlp = spacy.load(model_name)
     except Exception as e:
         logger.exception('Failed to load spaCy model %s', model_name)
-        raise self.retry(exc=e, countdown=60, max_retries=3)
+        video.status = 'error'
+        video.metadata = video.metadata or {}
+        video.metadata['analyze_error'] = f'spaCy model {model_name}: {e}'
+        video.save(update_fields=['status', 'metadata', 'updated_at'])
+        return retry_or_fail(self, e, {'step': 'analyze'})
 
     segments = list(Segment.objects.filter(video=video).order_by('start'))
     if not segments:
@@ -831,18 +966,21 @@ def cut_clips_task(self, video_pk, max_clips=5, clip_duration=30, speed=1.0):
             logger.info('Cutting clip for moment %s: start=%.2fs raw_duration=%.2fs (speed=%s -> final=%.2fs)', m.pk, start, duration, _speed, float(clip_duration))
             (ffmpeg
              .input(source_file, ss=start)
-             .output(str(out_path), t=duration, vcodec='libx264', acodec='aac', preset='fast')
+             .output(str(out_path), t=duration, vcodec='libx264', acodec='aac',
+                     preset=CUT_PRESET, crf=CUT_CRF, movflags='+faststart')
              .overwrite_output()
              .run(cmd=resolve_ffmpeg_binary(), quiet=True)
              )
 
             clip.file_path = str(out_path)
-            clip.status = 'done'
+            clip.status = 'cut'  # A5-06 : « done » laissait croire que le clip était rendu
             final_duration = float(clip_duration) if float(clip_duration) > 0 else (duration / _speed if _speed > 0 else duration)
             clip.metadata = {
                 'duration': final_duration,
                 'score': m.score,
                 'start_offset': float(start),
+                'cut_duration': float(duration),
+                'source_file': source_file,
                 'source_start': float(m.start_time),
                 'source_end': float(m.end_time),
             }
@@ -896,7 +1034,11 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
             caption_source = getattr(getattr(clip, 'moment', None), 'transcript_excerpt', '') or clip.ai_title or clip_metadata.get('caption_text', '')
             edit_settings['caption_text'] = caption_source
             edit_settings['fontfile'] = r'C:\Windows\Fonts\arial.ttf'
-            captions_file = _build_clip_ass_captions(clip, edit_settings)
+            captions_file = None
+            if clip_edit.captions_enabled:
+                captions_file = _build_clip_ass_captions(clip, edit_settings)
+            else:
+                edit_settings['caption_text'] = ''
             if captions_file:
                 edit_settings['captions_file'] = captions_file
             # Override parameters with ClipEdit settings if enabled
@@ -923,7 +1065,19 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
         return {'error': 'no file_path'}
 
     src = Path(clip.file_path)
-    if not src.exists():
+
+    # Rendu en une passe depuis la vidéo d'origine quand on connaît la fenêtre
+    # découpée : une seule génération d'encodage, et la ré-édition reste possible
+    # même après suppression du fichier intermédiaire.
+    clip_meta = clip.metadata or {}
+    origin = None
+    if clip_meta.get('start_offset') is not None and clip_meta.get('cut_duration'):
+        candidate = clip_meta.get('source_file')
+        candidate = Path(candidate) if candidate else find_media_file(clip.video.downloads_path)
+        if candidate and Path(candidate).exists():
+            origin = Path(candidate)
+
+    if origin is None and not src.exists():
         clip.status = 'error'
         clip.metadata = clip.metadata or {}
         clip.metadata['render_error'] = 'source missing'
@@ -934,8 +1088,8 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f'rendered_{clip.pk}.mp4'
 
-    # If the clip was already rendered (source lives in rendered dir), skip re-encoding
-    if src.parent == out_dir:
+    # Déjà rendu et aucun nouveau réglage à appliquer : rien à refaire.
+    if src.parent == out_dir and not clip_edit_id and src.exists():
         logger.info('[Pipeline] Step 5/5 — Clip %s already rendered at %s, skipping re-encode', clip_pk, src)
         clip.status = 'rendered'
         if not clip.rendered_at:
@@ -947,15 +1101,22 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
         logger.info('[Pipeline] Step 5/5 — Vertical render started for clip %s (mode=%s, speed=%s, clip_edit_id=%s)', clip_pk, mode, speed, clip_edit_id)
 
         if VERTICAL_EDITOR_AVAILABLE and render_vertical_clip is not None:
+            tmp_path = out_path.with_name(f'{out_path.stem}.partial.mp4')
             render_vertical_clip(
-                input_video=src,
-                output_video=out_path,
+                input_video=origin or src,
+                output_video=tmp_path,
+                start=float(clip_meta['start_offset']) if origin else None,
+                duration=float(clip_meta['cut_duration']) if origin else None,
+                ffmpeg_binary=resolve_ffmpeg_binary(),
                 background_mode=mode,
                 speed=float(speed),
                 music_path=music_path,
                 music_volume=float(music_volume),
                 edit_settings=edit_settings,
             )
+            # Écriture atomique : jamais de fichier final à moitié écrit, et on
+            # peut re-rendre un clip dont la source est son propre rendu.
+            os.replace(tmp_path, out_path)
         else:
             # Fallback built-in ffmpeg command (same logic as MODULE3)
             TARGET_WIDTH = 1080
@@ -969,7 +1130,7 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
                 f"[0:v]fps={TARGET_FPS},"
                 f"setpts=PTS/{_speed:.5f},"
                 f"scale={TARGET_WIDTH}:{TARGET_HEIGHT}:force_original_aspect_ratio=decrease,"
-                "setsar=1[v0]"
+                "setsar=1"
             )
 
             # Apply mirror settings from ClipEdit if available
@@ -1029,7 +1190,7 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
 
         # delete source clip to save space only if requested and it is not inside the rendered output dir
         try:
-            if delete_source and src.exists() and src.parent != out_dir:
+            if delete_source and src.exists() and src.parent != out_dir and src != out_path:
                 src.unlink()
         except Exception:
             pass
@@ -1043,7 +1204,7 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
         clip.metadata = clip.metadata or {}
         clip.metadata['render_exception'] = str(e)
         clip.save()
-        raise self.retry(exc=e, countdown=60, max_retries=3)
+        return retry_or_fail(self, e, {'step': 'render'})
 
 
 @shared_task(bind=True)
@@ -1053,8 +1214,8 @@ def generate_metadata_task(self, clip_pk):
     except Clip.DoesNotExist:
         return {'error': 'Clip not found'}
 
-    clip.status = 'meta_generating'
-    clip.save()
+    # Le statut du clip (cut / rendered) n'est plus modifié par la génération
+    # des métadonnées : il reflète uniquement l'état du fichier vidéo.
 
     # build prompt from clip transcript_excerpt or parent moment
     text_source = clip.moment.transcript_excerpt if clip.moment and clip.moment.transcript_excerpt else ''
@@ -1084,7 +1245,6 @@ def generate_metadata_task(self, clip_pk):
         clip.ai_title = fallback['title']
         clip.ai_description = fallback['description']
         clip.ai_hashtags = fallback['hashtags']
-        clip.status = 'done'
         clip.metadata = clip.metadata or {}
         clip.metadata['ai_fallback'] = 'local'
         clip.save()
@@ -1115,7 +1275,6 @@ def generate_metadata_task(self, clip_pk):
         clip.ai_title = data.get('title', '')
         clip.ai_description = data.get('description', '')
         clip.ai_hashtags = data.get('hashtags', [])
-        clip.status = 'done'
         clip.save()
         return {'status': 'metadata_generated'}
 
@@ -1125,7 +1284,6 @@ def generate_metadata_task(self, clip_pk):
         clip.ai_title = fallback['title']
         clip.ai_description = fallback['description']
         clip.ai_hashtags = fallback['hashtags']
-        clip.status = 'done'
         clip.metadata = clip.metadata or {}
         clip.metadata['ai_exception'] = str(e)
         clip.metadata['ai_fallback'] = 'exception'
@@ -1182,10 +1340,22 @@ def full_pipeline_task(self, video_pk, options=None):
     video.updated_at = timezone.now()
     video.save()
 
+    has_segments = Segment.objects.filter(video=video).exists()
+    if options.get('transcription_mode') == 'import' and not has_segments:
+        message = TRANSCRIPT_IMPORT_REQUIRED_MESSAGE
+        video.status = 'error'
+        video.metadata = video.metadata or {}
+        video.metadata['transcribe_error'] = message
+        video.save(update_fields=['status', 'metadata', 'updated_at'])
+        return {'error': message, 'step': 'transcribe'}
+
     if not broker_is_available():
         steps = [
             (download_video_task, (video_pk,)),
-            (transcribe_video_task, (video_pk, options.get('model_size', 'small'))),
+        ]
+        if not has_segments:
+            steps.append((transcribe_video_task, (video_pk, options.get('model_size', 'small'))))
+        steps += [
             (analyze_moments_task, (video_pk, options.get('window_size', 5), options.get('top_k', 5))),
             (cut_clips_task, (video_pk, options.get('clip_count', 5), options.get('clip_duration', 30), options.get('speed', 1.0))),
             (schedule_render_and_metadata, (video_pk, options.get('render_mode', 'blur'), options.get('speed', 1.0), options.get('music_path'), options.get('music_volume', 0.5))),

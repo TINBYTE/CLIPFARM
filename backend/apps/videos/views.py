@@ -7,6 +7,7 @@ from django.http import FileResponse, Http404
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from pathlib import Path
+import logging
 import threading
 import shutil
 
@@ -31,7 +32,13 @@ from .tasks import (
     generate_metadata_task,
     broker_is_available,
     render_vertical_task,
+    save_transcript_segments,
+    get_video_duration,
+    extract_audio_for_upload,
+    TRANSCRIPT_IMPORT_REQUIRED_MESSAGE,
 )
+from .transcript_import import parse_transcript, TranscriptImportError, MAX_IMPORT_BYTES
+from rest_framework.parsers import JSONParser, MultiPartParser, FormParser
 from celery.result import AsyncResult
 
 
@@ -133,6 +140,15 @@ def _run_video_step(video, step, options):
         is_playlist = bool(options.get('is_playlist', video.is_playlist))
         return download_video_or_playlist_task.apply(args=(str(video.pk), is_playlist)).result
     if step == 'transcribe':
+        if options.get('transcription_mode') == 'import':
+            if video.segments.exists():
+                return {'status': 'transcribed', 'source': 'import'}
+            video.refresh_from_db()
+            video.status = 'error'
+            video.metadata = video.metadata or {}
+            video.metadata['transcribe_error'] = TRANSCRIPT_IMPORT_REQUIRED_MESSAGE
+            video.save(update_fields=['status', 'metadata', 'updated_at'])
+            return {'error': TRANSCRIPT_IMPORT_REQUIRED_MESSAGE}
         return transcribe_video_task.apply(args=(str(video.pk), options.get('model_size', 'small'))).result
     if step == 'analyze':
         return analyze_moments_task.apply(
@@ -279,7 +295,7 @@ class VideoStatusView(APIView):
             info['current_step'] = 'done'
             info['message'] = 'Pipeline terminé'
 
-        for key in ['pipeline_exception', 'download_exception', 'transcribe_exception', 'clip_generation_error', 'analyze_error', 'cut_error']:
+        for key in ['pipeline_exception', 'download_exception', 'transcribe_error', 'transcribe_exception', 'clip_generation_error', 'analyze_error', 'cut_error']:
             if metadata.get(key):
                 info['error'] = metadata.get(key)
                 break
@@ -385,6 +401,26 @@ class VideoStepActionView(APIView):
         return Response({'step': step, 'mode': 'thread'}, status=status.HTTP_202_ACCEPTED)
 
 
+class ClipListView(generics.ListAPIView):
+    """Bibliothèque de tous les clips (A3-14). Filtres : ?video=<uuid>, ?state=ready|pending."""
+    serializer_class = ClipSerializer
+    pagination_class = StandardPagination
+
+    def get_queryset(self):
+        from django.db.models import Q
+        qs = Clip.objects.select_related('video', 'moment').order_by('-created_at')
+        video = self.request.query_params.get('video')
+        if video:
+            qs = qs.filter(video__pk=video)
+        state = self.request.query_params.get('state')
+        rendered = Q(rendered_at__isnull=False) | Q(file_path__contains='rendered')
+        if state == 'ready':
+            qs = qs.filter(rendered)
+        elif state == 'pending':
+            qs = qs.exclude(rendered)
+        return qs
+
+
 class ClipDetailView(generics.RetrieveUpdateAPIView):
     queryset = Clip.objects.all()
     serializer_class = ClipDetailSerializer
@@ -434,7 +470,10 @@ class ClipDownloadView(APIView):
         path = Path(clip.file_path)
         if not path.exists():
             raise Http404('File not found')
-        return FileResponse(open(path, 'rb'), as_attachment=True, filename=path.name)
+        from django.utils.text import slugify
+        nice_name = slugify(clip.ai_title or '', allow_unicode=True)[:60]
+        filename = f'{nice_name}-{clip.pk}{path.suffix}' if nice_name else path.name
+        return FileResponse(open(path, 'rb'), as_attachment=True, filename=filename)
 
 
 class DashboardView(APIView):
@@ -580,10 +619,17 @@ class ClipEditBatchUpdateView(APIView):
         updated_count = 0
         render_count = 0
         errors = []
+        local_jobs = []
         tasks = []
 
-        # Default behavior: create new rendered clips instead of overwriting originals
-        create_new = request.data.get('create_new', True)
+        # Re-rendu sur place par défaut (A2-02 / A3-06 : la duplication créait un
+        # nouveau clip à chaque application). Le rendu repart de la vidéo source.
+        create_new = bool(request.data.get('create_new', False))
+        settings_data = dict(settings_data or {})
+        title_from_ai = bool(settings_data.pop('title_from_ai', False))
+        render_mode = settings_data.pop('render_mode', None)
+        if render_mode not in ('blur', 'bars'):
+            render_mode = 'blur'
 
         for clip in clips:
             try:
@@ -604,23 +650,44 @@ class ClipEditBatchUpdateView(APIView):
                     clip_target = clip
 
                 clip_edit, created = ClipEdit.objects.get_or_create(clip=clip_target)
-                serializer = ClipEditUpdateSerializer(clip_edit, data={'settings': settings_data}, partial=True)
+                clip_settings = dict(settings_data)
+                if title_from_ai:
+                    clip_settings['title_text'] = (clip_target.ai_title or settings_data.get('title_text') or '')[:80]
+                serializer = ClipEditUpdateSerializer(clip_edit, data={'settings': clip_settings}, partial=True)
                 if serializer.is_valid():
                     serializer.save()
                     updated_count += 1
 
                     # Trigger render task with ClipEdit settings; avoid deleting original source when creating new clips
-                    from .tasks import render_vertical_task
-                    task = render_vertical_task.apply_async(
-                        args=(clip_target.pk,),
-                        kwargs={'clip_edit_id': clip_edit.pk, 'delete_source': False}
-                    )
-                    tasks.append({'original_clip': clip.pk, 'target_clip': clip_target.pk, 'task_id': task.id})
+                    render_kwargs = {'mode': render_mode, 'clip_edit_id': clip_edit.pk, 'delete_source': False}
+                    clip_target.status = 'rendering'
+                    clip_target.metadata = clip_target.metadata or {}
+                    clip_target.metadata.pop('render_error', None)
+                    clip_target.metadata.pop('render_exception', None)
+                    clip_target.metadata['render_mode'] = render_mode
+                    clip_target.save(update_fields=['status', 'metadata'])
+                    if broker_is_available():
+                        task = render_vertical_task.apply_async(args=(clip_target.pk,), kwargs=render_kwargs)
+                        task_id = task.id
+                    else:
+                        # A2-03 : sans Redis, apply_async restait bloqué ; rendu local en arrière-plan.
+                        local_jobs.append((clip_target.pk, render_kwargs))
+                        task_id = None
+                    tasks.append({'original_clip': clip.pk, 'target_clip': clip_target.pk, 'task_id': task_id})
                     render_count += 1
                 else:
                     errors.append(f"Clip {clip.id}: {serializer.errors}")
             except Exception as e:
                 errors.append(f"Clip {clip.id}: {str(e)}")
+
+        if local_jobs:
+            def run_local_renders(jobs=tuple(local_jobs)):
+                for clip_pk, kwargs in jobs:
+                    try:
+                        render_vertical_task.apply(args=(clip_pk,), kwargs=kwargs)
+                    except Exception:
+                        logging.getLogger(__name__).exception('Rendu local échoué pour le clip %s', clip_pk)
+            threading.Thread(target=run_local_renders, daemon=True).start()
 
         return Response({
             'updated_count': updated_count,
@@ -659,8 +726,11 @@ def serve_media_range(request, path):
 
     URL pattern should capture the file path under MEDIA_ROOT without leading '/'.
     """
-    media_root = settings.MEDIA_ROOT
-    full_path = os.path.join(media_root, path)
+    from django.utils._os import safe_join
+    try:
+        full_path = safe_join(settings.MEDIA_ROOT, path)  # A2-15 : bloque ../
+    except Exception:
+        return HttpResponse(status=404)
     if not os.path.exists(full_path) or not os.path.isfile(full_path):
         return HttpResponse(status=404)
 
@@ -671,12 +741,19 @@ def serve_media_range(request, path):
     range_header = request.headers.get('Range') or request.META.get('HTTP_RANGE')
     if range_header:
         try:
-            _, range_spec = range_header.split('=', 1)
-            start_str, end_str = range_spec.split('-', 1)
-            start = int(start_str) if start_str else 0
-            end = int(end_str) if end_str else file_size - 1
-            if end >= file_size:
+            unit, range_spec = range_header.split('=', 1)
+            if unit.strip() != 'bytes':
+                raise ValueError('unité de range non gérée')
+            start_str, end_str = range_spec.split(',', 1)[0].strip().split('-', 1)
+            if not start_str:  # bytes=-500 : les 500 derniers octets
+                start = max(0, file_size - int(end_str))
                 end = file_size - 1
+            else:
+                start = int(start_str)
+                end = int(end_str) if end_str else file_size - 1
+            end = min(end, file_size - 1)
+            if start > end or start >= file_size:
+                raise ValueError('range hors fichier')
             length = end - start + 1
 
             response = StreamingHttpResponse(_file_iterator(full_path, offset=start, length=length), status=206, content_type=content_type)
@@ -692,3 +769,85 @@ def serve_media_range(request, path):
     response['Content-Length'] = str(file_size)
     response['Accept-Ranges'] = 'bytes'
     return response
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class VideoTranscriptImportView(APIView):
+    """Importe une transcription faite ailleurs (fichier joint ou texte collé).
+
+    POST multipart : ``file`` (srt, vtt, txt, json) ; ou JSON/form : ``content``.
+    Champ optionnel ``language`` (fr, en, ar…). Remplace les segments existants
+    et invalide les moments (ils dépendent du texte).
+    """
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        video = get_object_or_404(Video, pk=pk)
+        upload = request.FILES.get('file')
+        filename = None
+        if upload is not None:
+            if upload.size > MAX_IMPORT_BYTES:
+                return Response({'error': 'Fichier trop volumineux (20 Mo max).'}, status=status.HTTP_400_BAD_REQUEST)
+            raw = upload.read()
+            filename = upload.name
+            for encoding in ('utf-8-sig', 'utf-16', 'cp1256', 'latin-1'):
+                try:
+                    content = raw.decode(encoding)
+                    break
+                except UnicodeDecodeError:
+                    continue
+        else:
+            content = request.data.get('content') or ''
+            if len(content.encode('utf-8')) > MAX_IMPORT_BYTES:
+                return Response({'error': 'Texte trop long (20 Mo max).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        language = (request.data.get('language') or '').strip()[:10]
+        if language:
+            video.language = language
+            video.save(update_fields=['language', 'updated_at'])
+
+        try:
+            parsed = parse_transcript(content, filename=filename, duration=get_video_duration(video))
+        except TranscriptImportError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        segments = parsed['segments']
+        moments_removed = video.moments.count()
+        video.moments.all().delete()  # les clips gardent leur fichier (FK SET_NULL)
+        save_transcript_segments(video, segments, source='import', extra_metadata={
+            'transcript_import_format': parsed['format'],
+            'transcript_import_filename': filename or '',
+            'transcript_estimated_timing': parsed['estimated_timing'],
+            'current_step': 'transcribe',
+            'current_message': f"Transcription importée ({len(segments)} segments)",
+        })
+
+        warning = None
+        if parsed['estimated_timing']:
+            warning = ("Texte sans horodatage : les temps sont estimés. Les clips et les sous-titres "
+                       "risquent d'être décalés ; préfère un export SRT ou VTT.")
+        return Response({
+            'status': 'imported',
+            'format': parsed['format'],
+            'segments': len(segments),
+            'duration': round(segments[-1]['end'], 1),
+            'estimated_timing': parsed['estimated_timing'],
+            'moments_removed': moments_removed,
+            'warning': warning,
+            'preview': [s['text'] for s in segments[:3]],
+        }, status=status.HTTP_201_CREATED)
+
+
+class VideoTranscriptionAudioView(APIView):
+    """Renvoie un MP3 mono léger à envoyer sur un site de transcription."""
+
+    def get(self, request, pk):
+        video = get_object_or_404(Video, pk=pk)
+        try:
+            audio_path = extract_audio_for_upload(video)
+        except FileNotFoundError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        safe_name = ''.join(c for c in (video.video_id or str(video.pk)) if c.isalnum() or c in '-_') or 'audio'
+        return FileResponse(audio_path.open('rb'), as_attachment=True, filename=f'{safe_name}_audio.mp3', content_type='audio/mpeg')

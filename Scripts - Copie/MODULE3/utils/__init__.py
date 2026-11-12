@@ -1,4 +1,0 @@
-"""
-Utilitaires Module 3.
-"""
-

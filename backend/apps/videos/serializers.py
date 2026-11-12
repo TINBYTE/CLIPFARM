@@ -9,6 +9,16 @@ class VideoSerializer(serializers.ModelSerializer):
     clips_count = serializers.SerializerMethodField()
     segments_count = serializers.SerializerMethodField()
     video_url = serializers.SerializerMethodField()
+    thumbnail = serializers.SerializerMethodField()
+    duration = serializers.SerializerMethodField()
+
+    # Clés volumineuses de yt-dlp (formats, miniatures, sous-titres...) : jamais
+    # utilisées par l'interface, elles faisaient ~9 600 lignes par réponse.
+    HEAVY_METADATA_KEYS = (
+        'formats', 'requested_formats', 'thumbnails', 'automatic_captions', 'subtitles',
+        'requested_subtitles', 'heatmap', 'chapters', 'http_headers', 'description', 'tags',
+        'categories', '_format_sort_fields', 'requested_downloads', 'entries',
+    )
 
     class Meta:
         model = Video
@@ -17,7 +27,7 @@ class VideoSerializer(serializers.ModelSerializer):
             'downloads_path', 'metadata', 'created_at', 'updated_at',
             'is_playlist', 'playlist_size', 'progress_percentage', 'downloaded_count',
             'celery_task_id', 'language', 'moments_count', 'clips_count', 'segments_count',
-            'video_url',
+            'video_url', 'thumbnail', 'duration',
         ]
         read_only_fields = [
             'id', 'title', 'video_id', 'status', 'downloads_path', 'metadata',
@@ -47,6 +57,23 @@ class VideoSerializer(serializers.ModelSerializer):
             return None
         return None
 
+    def get_thumbnail(self, obj):
+        meta = obj.metadata or {}
+        return meta.get('thumbnail') or None
+
+    def get_duration(self, obj):
+        meta = obj.metadata or {}
+        try:
+            return float(meta['duration']) if meta.get('duration') else None
+        except (TypeError, ValueError):
+            return None
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if isinstance(data.get('metadata'), dict):
+            data['metadata'] = {k: v for k, v in data['metadata'].items() if k not in self.HEAVY_METADATA_KEYS}
+        return data
+
     def get_moments_count(self, obj):
         return obj.moments.count()
 
@@ -68,12 +95,21 @@ class MomentSerializer(serializers.ModelSerializer):
 
 class ClipSerializer(serializers.ModelSerializer):
     video_url = serializers.SerializerMethodField()
+    is_rendered = serializers.SerializerMethodField()
+    video_title = serializers.SerializerMethodField()
     moment = serializers.SerializerMethodField()
     segments = serializers.SerializerMethodField()
 
     class Meta:
         model = Clip
-        fields = ('id', 'moment', 'status', 'file_path', 'ai_title', 'ai_hashtags', 'video_url', 'segments', 'metadata')
+        fields = ('id', 'video', 'video_title', 'moment', 'status', 'file_path', 'ai_title', 'ai_description', 'ai_hashtags', 'video_url', 'segments', 'metadata', 'rendered_at', 'is_rendered', 'created_at')
+
+    def get_video_title(self, obj):
+        return obj.video.title if obj.video_id else ''
+
+    def get_is_rendered(self, obj):
+        path = (obj.file_path or '').replace('\\', '/')
+        return bool(obj.rendered_at) or '/rendered/' in path
 
     def get_video_url(self, obj):
         if not obj.file_path:
@@ -95,13 +131,17 @@ class ClipSerializer(serializers.ModelSerializer):
         return None
 
     def get_segments(self, obj):
-        if obj.moment and obj.video:
-            segments = obj.video.segments.filter(
-                start__lt=obj.moment.end_time,
-                end__gt=obj.moment.start_time
-            ).order_by('start')
-            return [{'start': s.start, 'end': s.end, 'text': s.text} for s in segments]
-        return []
+        # Fenêtre réellement découpée (start_offset + cut_duration), sinon le moment.
+        meta = obj.metadata or {}
+        if meta.get('start_offset') is not None and meta.get('cut_duration'):
+            start = float(meta['start_offset'])
+            end = start + float(meta['cut_duration'])
+        elif obj.moment:
+            start, end = obj.moment.start_time, obj.moment.end_time
+        else:
+            return []
+        segments = obj.video.segments.filter(start__lt=end, end__gt=start).order_by('start')
+        return [{'start': s.start, 'end': s.end, 'text': s.text} for s in segments]
 
 
 class ClipDetailSerializer(serializers.ModelSerializer):
@@ -134,13 +174,17 @@ class ClipDetailSerializer(serializers.ModelSerializer):
         return None
 
     def get_segments(self, obj):
-        if obj.moment and obj.video:
-            segments = obj.video.segments.filter(
-                start__lt=obj.moment.end_time,
-                end__gt=obj.moment.start_time
-            ).order_by('start')
-            return [{'start': s.start, 'end': s.end, 'text': s.text} for s in segments]
-        return []
+        # Fenêtre réellement découpée (start_offset + cut_duration), sinon le moment.
+        meta = obj.metadata or {}
+        if meta.get('start_offset') is not None and meta.get('cut_duration'):
+            start = float(meta['start_offset'])
+            end = start + float(meta['cut_duration'])
+        elif obj.moment:
+            start, end = obj.moment.start_time, obj.moment.end_time
+        else:
+            return []
+        segments = obj.video.segments.filter(start__lt=end, end__gt=start).order_by('start')
+        return [{'start': s.start, 'end': s.end, 'text': s.text} for s in segments]
 
 
 class ClipUpdateSerializer(serializers.ModelSerializer):
@@ -155,6 +199,7 @@ class PipelineTriggerSerializer(serializers.Serializer):
 
 class ClipEditSerializer(serializers.ModelSerializer):
     settings = serializers.SerializerMethodField()
+    rendered_file_url = serializers.SerializerMethodField()
     
     class Meta:
         model = ClipEdit
@@ -169,16 +214,16 @@ class ClipEditSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ('id', 'clip', 'created_at', 'updated_at')
     
-    @property
-    def rendered_file_url(self):
-        """Get the URL for the rendered file."""
-        if not self.rendered_file:
+    def get_rendered_file_url(self, obj):
+        """URL du fichier rendu (A2-09 : était une @property -> ImproperlyConfigured)."""
+        if not obj.rendered_file:
             return None
-        return f"{settings.MEDIA_URL}{self.rendered_file}"
+        return f"{settings.MEDIA_URL}{obj.rendered_file}"
     
     def get_settings(self, obj):
         """Convert ClipEdit fields to a settings dictionary."""
         return {
+            'captions_position_v': obj.captions_position_v,
             'captions_enabled': obj.captions_enabled,
             'captions_style': obj.captions_style,
             'captions_font_size': obj.captions_font_size,

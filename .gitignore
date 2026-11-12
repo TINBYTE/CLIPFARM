@@ -1,0 +1,41 @@
+# Secrets
+.env
+.env.*
+!.env.example
+cookies.txt
+**/cookies.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.tmp/
+*.egg-info/
+.pytest_cache/
+
+# Node / build
+node_modules/
+frontend/dist/
+
+# Données générées
+backend/media/
+backend/logs/
+logs/
+*.log
+*.sqlite3
+Scripts*/MODULE*/logs/
+Scripts*/MODULE*/outputs/
+
+# Banc de mesure (fichiers de travail ; les résultats JSON sont dans docs/bench-results)
+.bench/
+.bench-*.log
+
+# OS / éditeurs
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+
+# Dépendances déjà installées par pip (requirements.txt) ; 90 Mo dont ffmpeg.exe
+backend/vendor/

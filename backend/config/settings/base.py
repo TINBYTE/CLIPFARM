@@ -85,6 +85,7 @@ LOGGING = {
             'filename': str(LOGS_DIR / 'clipfarm.log'),
             'maxBytes': 5 * 1024 * 1024,
             'backupCount': 3,
+            'encoding': 'utf-8',
             'formatter': 'verbose',
         },
         'console': {
