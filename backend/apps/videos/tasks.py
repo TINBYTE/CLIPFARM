@@ -473,14 +473,33 @@ def download_video_or_playlist_task(self, video_pk, is_playlist=False):
         return {'error': 'download failed', 'exception': str(e)}
 
 
+DARIJA_MODEL_KEY = 'darija'
+
+
+def resolve_whisper_model(model_size):
+    """'darija' -> dossier CTranslate2 du Whisper darija (WHISPER_DARIJA_MODEL), sinon nom faster-whisper."""
+    if model_size != DARIJA_MODEL_KEY:
+        return model_size
+    configured = os.environ.get('WHISPER_DARIJA_MODEL') or getattr(settings, 'WHISPER_DARIJA_MODEL', '')
+    path = Path(configured) if configured else Path(settings.BASE_DIR) / 'models' / 'whisper-darija-turbo-ct2'
+    if configured and not path.exists():
+        return configured  # identifiant Hugging Face d'un modèle déjà converti (ex. org/modele-ct2)
+    if not (path / 'model.bin').exists():
+        raise RuntimeError(
+            f'Modèle Whisper darija introuvable ({path}). Lance une fois : '
+            r'.venv-convert\Scripts\python backend\tools\convert_darija_whisper.py'
+        )
+    return str(path)
+
+
 @shared_task(bind=True)
-def transcribe_video_task(self, video_pk, model_size='tiny'):
-    """Transcribe video audio using faster-whisper. Defaults to 'tiny' model for speed.
-    
+def transcribe_video_task(self, video_pk, model_size='darija'):
+    """Transcribe video audio using faster-whisper.
+
     Args:
         video_pk: Video primary key
-        model_size: whisper model size ('tiny', 'base', 'small', 'medium', 'large')
-                   Defaults to 'tiny' for fastest transcription
+        model_size: 'darija' (Whisper large-v3-turbo fine-tuné sur la darija, recommandé)
+                    ou un modèle faster-whisper standard ('tiny', 'base', 'small', 'medium'…)
     """
     try:
         video = Video.objects.get(pk=video_pk)
@@ -518,13 +537,19 @@ def transcribe_video_task(self, video_pk, model_size='tiny'):
             return {'status': 'cancelled'}
         segments = []
         vtt_files = list(dest_dir.glob('*.vtt'))
-        if vtt_files and WEBVTT_AVAILABLE:
-            # Prefer already-downloaded subtitles when they exist; this is much faster than Whisper.
+        # Whisper d'abord : les sous-titres automatiques YouTube en darija sont peu fiables
+        # (mots tronqués, décalages) ; ils ne servent plus qu'en dernier recours.
+        use_vtt = bool(vtt_files and WEBVTT_AVAILABLE) and (
+            not FASTER_WHISPER_AVAILABLE or os.environ.get('TRANSCRIBE_PREFER_YOUTUBE_SUBS') == '1'
+        )
+        if use_vtt:
             for v in webvtt.read(str(vtt_files[0])):
                 if check_cancel_requested(video, 'transcribe'):
                     return {'status': 'cancelled'}
                 segments.append({'start': float(v.start_in_seconds), 'end': float(v.end_in_seconds), 'text': v.text})
         elif FASTER_WHISPER_AVAILABLE:
+            from .transcript_cleanup import clean_whisper_segment
+            model_name = resolve_whisper_model(model_size)
             # Auto-detect device, with environment override capability
             device = getattr(settings, 'FASTER_WHISPER_DEVICE', os.environ.get('FASTER_WHISPER_DEVICE', None))
             if device is None:
@@ -538,10 +563,10 @@ def transcribe_video_task(self, video_pk, model_size='tiny'):
                 # Choose compute type based on device: float16 on GPU (faster), int8 on CPU (memory-efficient)
                 compute_type = 'float16' if device == 'cuda' else 'int8'
             
-            logger.info('Transcription config: model=%s device=%s beam_size=%s compute_type=%s', model_size, device, beam_size, compute_type)
+            logger.info('Transcription config: model=%s device=%s beam_size=%s compute_type=%s', model_name, device, beam_size, compute_type)
             t0 = time.time()
             try:
-                model = WhisperModel(model_size, device=device, compute_type=compute_type)
+                model = WhisperModel(model_name, device=device, compute_type=compute_type)
             except Exception as exc:
                 logger.exception('Failed to load WhisperModel on device=%s: %s', device, exc)
                 raise
@@ -551,16 +576,25 @@ def transcribe_video_task(self, video_pk, model_size='tiny'):
             t_start = time.time()
             # VAD + garde-fous anti-boucle : sans eux, Whisper peut répéter la même
             # phrase indéfiniment sur la musique ou les silences (darija surtout).
+            # Horodatage au mot : sert à redécouper en lignes de sous-titres et active
+            # hallucination_silence_threshold (+ ~10 % de temps seulement).
             transcribe_kwargs = dict(
                 beam_size=beam_size,
                 vad_filter=True,
                 vad_parameters={'min_silence_duration_ms': 500},
                 condition_on_previous_text=False,
                 no_repeat_ngram_size=3,
-                compression_ratio_threshold=2.2,
+                # 2.2 retient les boucles des modèles génériques ; sur le modèle darija il
+                # déclenche des re-décodages inutiles (+57 % de temps mesuré), d'où 2.4.
+                compression_ratio_threshold=2.4 if model_size == DARIJA_MODEL_KEY else 2.2,
+                word_timestamps=True,
+                hallucination_silence_threshold=2.0,
             )
-            if video.language:
-                transcribe_kwargs['language'] = video.language[:2]
+            # Langue forcée (arabe par défaut) : l'auto-détection n'aide pas la darija
+            # et peut basculer en traduction.
+            language = (video.language or os.environ.get('TRANSCRIBE_DEFAULT_LANGUAGE', 'ar') or '')[:2]
+            if language:
+                transcribe_kwargs['language'] = language
             result = model.transcribe(audio_path, **transcribe_kwargs)
             t_end = time.time()
             logger.info('Transcription of %s completed in %.2fs (%.1f min) on %s', Path(audio_path).name, t_end - t_start, (t_end - t_start) / 60, device)
@@ -569,8 +603,12 @@ def transcribe_video_task(self, video_pk, model_size='tiny'):
             info = result[1] if isinstance(result, tuple) and len(result) > 1 else None
             audio_duration = float(getattr(info, 'duration', 0) or 0)
             # Le vrai travail se fait pendant l'itération (générateur) : on journalise
-            # l'avancement et on coupe si cela dépasse 4x la durée (boucle probable).
-            time_limit = max(300.0, audio_duration * 4)
+            # l'avancement et on coupe si cela dépasse N x la durée (boucle probable).
+            # Le Whisper darija (turbo) tourne vers 0,8x le temps réel sur un i5 sans GPU.
+            default_factor = '6' if model_size == DARIJA_MODEL_KEY else '4'
+            time_factor = float(os.environ.get('TRANSCRIBE_TIME_LIMIT_FACTOR', default_factor))
+            time_limit = max(600.0, audio_duration * time_factor)
+            dropped = 0
             loop_start = time.time()
             last_log = loop_start
             for seg in whisper_segments:
@@ -593,18 +631,19 @@ def transcribe_video_task(self, video_pk, model_size='tiny'):
                     )
                 if check_cancel_requested(video, 'transcribe'):
                     return {'status': 'cancelled'}
-                start = getattr(seg, 'start', None)
-                end = getattr(seg, 'end', None)
-                text = getattr(seg, 'text', None)
-                if start is None and isinstance(seg, dict):
-                    start = seg.get('start')
-                    end = seg.get('end')
-                    text = seg.get('text')
-                segments.append({'start': float(start), 'end': float(end), 'text': text})
+                cleaned = clean_whisper_segment(seg)
+                if not cleaned:
+                    dropped += 1
+                segments.extend(cleaned)
+            if dropped:
+                logger.info('Transcription %s : %s segments écartés (hallucinations / répétitions)', video_pk, dropped)
         else:
             raise RuntimeError('faster-whisper not available and no .vtt to parse')
 
-        save_transcript_segments(video, segments, source='whisper' if not vtt_files else 'youtube-vtt')
+        save_transcript_segments(
+            video, segments, source='youtube-vtt' if use_vtt else 'whisper',
+            extra_metadata=None if use_vtt else {'transcript_model': model_size},
+        )
 
         logger.info('[Pipeline] Step 2/5 — Transcription finished for video %s (%s segments)', video_pk, len(segments))
         return {'status': 'transcribed', 'segments': len(segments)}
@@ -1494,7 +1533,7 @@ def full_pipeline_task(self, video_pk, options=None):
     if not broker_is_available():
         steps = [] if already_downloaded(video) else [(download_video_task, (video_pk,))]
         if not has_segments:
-            steps.append((transcribe_video_task, (video_pk, options.get('model_size', 'small'))))
+            steps.append((transcribe_video_task, (video_pk, options.get('model_size', 'darija'))))
         steps += [
             (analyze_moments_task, (video_pk, options.get('window_size', 5), options.get('top_k', 5))),
             (cut_clips_task, (video_pk, options.get('clip_count', 5), options.get('clip_duration', 30), options.get('speed', 1.0))),
@@ -1517,7 +1556,7 @@ def full_pipeline_task(self, video_pk, options=None):
     # build chain: download -> transcribe -> analyze -> cut -> schedule render+metadata
     ch = chain(
         download_video_task.s(video_pk),
-        transcribe_video_task.si(video_pk, options.get('model_size', 'small')),
+        transcribe_video_task.si(video_pk, options.get('model_size', 'darija')),
         analyze_moments_task.si(video_pk, options.get('window_size', 5), options.get('top_k', 5)),
         cut_clips_task.si(video_pk, options.get('clip_count', 5), options.get('clip_duration', 30), options.get('speed', 1.0)),
         schedule_render_and_metadata.si(video_pk, options.get('render_mode', 'blur'), options.get('speed', 1.0), options.get('music_path'), options.get('music_volume', 0.5)),

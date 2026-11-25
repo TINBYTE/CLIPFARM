@@ -45,7 +45,7 @@ const STEP_LABELS = {
 const STEP_ICONS = { download: Download, transcribe: Mic2, analyze: Search, cut: Scissors, render: MonitorSmartphone, metadata: Sparkles }
 
 const OPTIONS_KEY = 'clipfarm.stepOptions'
-const DEFAULT_OPTIONS = { model_size: 'small', top_k: 5, window_size: 5, clip_count: 5, clip_duration: 30, render_mode: 'blur', speed: 1 }
+const DEFAULT_OPTIONS = { model_size: 'darija', top_k: 5, window_size: 5, clip_count: 5, clip_duration: 30, render_mode: 'blur', speed: 1 }
 const TRANSCRIPTION_MODE_KEY = 'clipfarm.transcriptionMode'
 
 const readStored = (key, fallback) => {

@@ -69,12 +69,17 @@ export default function TranscriptionPanel({
           <label className="flex items-center gap-2">
             Modèle Whisper
             <select className="input !w-auto !py-1 text-xs" value={modelSize} onChange={(e) => onModelSizeChange(e.target.value)}>
-              <option value="tiny">tiny — rapide</option>
+              <option value="darija">darija — recommandé (arabe marocain + français)</option>
+              <option value="small">small — générique, plus rapide</option>
               <option value="base">base</option>
-              <option value="small">small — précis</option>
+              <option value="tiny">tiny — test rapide</option>
             </select>
           </label>
-          <span>Compte environ la durée de la vidéo sur un processeur portable.</span>
+          <span>
+            {modelSize === 'darija'
+              ? 'Whisper fine-tuné sur la darija : compte un peu moins que la durée de la vidéo.'
+              : 'Modèle générique : peu fiable en darija.'}
+          </span>
         </div>
       )}
 

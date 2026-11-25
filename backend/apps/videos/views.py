@@ -207,7 +207,7 @@ def _run_video_step(video, step, options):
             video.metadata['transcribe_error'] = TRANSCRIPT_IMPORT_REQUIRED_MESSAGE
             video.save(update_fields=['status', 'metadata', 'updated_at'])
             return {'error': TRANSCRIPT_IMPORT_REQUIRED_MESSAGE}
-        return transcribe_video_task.apply(args=(str(video.pk), options.get('model_size', 'small'))).result
+        return transcribe_video_task.apply(args=(str(video.pk), options.get('model_size', 'darija'))).result
     if step == 'analyze':
         return analyze_moments_task.apply(
             args=(str(video.pk), int(options.get('window_size', 5)), int(options.get('top_k', 5)))
@@ -790,7 +790,7 @@ class VideoGenerateClipsView(APIView):
             try:
                 _set_video_runtime_state(video, step='transcribe', progress=35, status_value='processing', message='Préparation des segments')
                 if not Moment.objects.filter(video=video).exists():
-                    transcribe_video_task.apply(args=(str(video.pk), 'small'))
+                    transcribe_video_task.apply(args=(str(video.pk), 'darija'))
                     video.refresh_from_db()
                     _set_video_runtime_state(video, step='analyze', progress=55, status_value='processing', message='Analyse des moments')
                     analyze_moments_task.apply(args=(str(video.pk), window_size, clip_count))

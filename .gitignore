@@ -39,3 +39,13 @@ Thumbs.db
 
 # Dépendances déjà installées par pip (requirements.txt) ; 90 Mo dont ffmpeg.exe
 backend/vendor/
+
+# Planning Celery beat (fichiers d'exécution)
+celerybeat-schedule*
+
+# Journaux et captures des tests navigateur (Playwright MCP)
+.playwright-mcp/
+
+# Modèles Whisper convertis (darija, ~0,8 Go) et venv de conversion (torch)
+backend/models/
+.venv-convert/
