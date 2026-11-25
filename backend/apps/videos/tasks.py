@@ -242,12 +242,28 @@ def check_cancel_requested(video, step_name=None):
     return False
 
 
+def already_downloaded(video):
+    """Vrai si la vidéo source est déjà sur le disque : pas de second téléchargement."""
+    return bool(video.downloads_path) and find_media_file(Path(video.downloads_path)) is not None
+
+
+def _skip_download(video):
+    logger.info('[Pipeline] Step 1/5 — Download skipped for video %s (source déjà téléchargée)', video.pk)
+    if video.status in ('pending', 'downloading', 'error', 'cancelled'):
+        video.status = 'downloaded'
+    video.save(update_fields=['status', 'updated_at'])
+    return {'status': 'downloaded', 'video_id': video.video_id, 'skipped': True}
+
+
 @shared_task(bind=True)
 def download_video_task(self, video_pk):
     try:
         video = Video.objects.get(pk=video_pk)
     except Video.DoesNotExist:
         return {'error': 'Video not found'}
+
+    if already_downloaded(video):
+        return _skip_download(video)
 
     logger.info('[Pipeline] Step 1/5 — Download started for video %s', video_pk)
     video.status = 'downloading'
@@ -321,6 +337,9 @@ def download_video_or_playlist_task(self, video_pk, is_playlist=False):
         video = Video.objects.get(pk=video_pk)
     except Video.DoesNotExist:
         return {'error': 'Video not found'}
+
+    if not is_playlist and already_downloaded(video):
+        return _skip_download(video)
 
     # Store task ID for cancellation
     video.celery_task_id = self.request.id
@@ -530,12 +549,48 @@ def transcribe_video_task(self, video_pk, model_size='tiny'):
             logger.info('WhisperModel (%s) loaded in %.2fs on %s', model_size, t1 - t0, device)
 
             t_start = time.time()
-            result = model.transcribe(audio_path, beam_size=beam_size)
+            # VAD + garde-fous anti-boucle : sans eux, Whisper peut répéter la même
+            # phrase indéfiniment sur la musique ou les silences (darija surtout).
+            transcribe_kwargs = dict(
+                beam_size=beam_size,
+                vad_filter=True,
+                vad_parameters={'min_silence_duration_ms': 500},
+                condition_on_previous_text=False,
+                no_repeat_ngram_size=3,
+                compression_ratio_threshold=2.2,
+            )
+            if video.language:
+                transcribe_kwargs['language'] = video.language[:2]
+            result = model.transcribe(audio_path, **transcribe_kwargs)
             t_end = time.time()
             logger.info('Transcription of %s completed in %.2fs (%.1f min) on %s', Path(audio_path).name, t_end - t_start, (t_end - t_start) / 60, device)
 
             whisper_segments = result[0] if isinstance(result, tuple) else result.get('segments', [])
+            info = result[1] if isinstance(result, tuple) and len(result) > 1 else None
+            audio_duration = float(getattr(info, 'duration', 0) or 0)
+            # Le vrai travail se fait pendant l'itération (générateur) : on journalise
+            # l'avancement et on coupe si cela dépasse 4x la durée (boucle probable).
+            time_limit = max(300.0, audio_duration * 4)
+            loop_start = time.time()
+            last_log = loop_start
             for seg in whisper_segments:
+                now = time.time()
+                if now - last_log >= 10:
+                    last_log = now
+                    seg_end = float(getattr(seg, 'end', 0) or 0)
+                    logger.info('Transcription %s : %.0f/%.0f s audio, %s segments, %.0f s écoulées',
+                                video_pk, seg_end, audio_duration, len(segments), now - loop_start)
+                    if audio_duration:
+                        video.progress_percentage = min(54, 35 + int(20 * seg_end / audio_duration))
+                        video.metadata = video.metadata or {}
+                        video.metadata['current_progress'] = video.progress_percentage
+                        video.metadata['current_message'] = f'Transcription : {int(seg_end)} s / {int(audio_duration)} s'
+                        video.save(update_fields=['progress_percentage', 'metadata', 'updated_at'])
+                if now - loop_start > time_limit:
+                    raise RuntimeError(
+                        f'Transcription interrompue après {int(now - loop_start)} s (limite {int(time_limit)} s) : '
+                        'Whisper semble boucler. Essaie le modèle tiny ou l’import d’une transcription.'
+                    )
                 if check_cancel_requested(video, 'transcribe'):
                     return {'status': 'cancelled'}
                 start = getattr(seg, 'start', None)
@@ -699,6 +754,7 @@ def _escape_filter_path(path_value: str | Path) -> str:
 
 
 CAPTION_CHUNK_CHARS = 28  # même découpage que l'aperçu de l'éditeur
+CAPTIONS_OFFSET_LIMIT = 60.0  # décalage max de la transcription (s), dans un sens ou l'autre
 
 
 def _caption_chunks(text: str, start: float, end: float, max_len: int = CAPTION_CHUNK_CHARS):
@@ -722,19 +778,92 @@ def _caption_chunks(text: str, start: float, end: float, max_len: int = CAPTION_
         position += length
 
 
-def _build_clip_ass_captions(clip, edit_settings: dict) -> str | None:
+def clip_source_window(clip) -> tuple[float, float]:
+    """Fenêtre (début, fin) du clip dans la vidéo source, en secondes."""
     clip_meta = clip.metadata or {}
-    speed = float(edit_settings.get('speed_factor') or 1.0) if edit_settings.get('speed_enabled') else 1.0
-    speed = max(0.5, min(speed, 2.0))
     if clip_meta.get('start_offset') is not None and clip_meta.get('cut_duration'):
         # Fenêtre réellement découpée dans la source (centrée sur le moment).
         start_offset = float(clip_meta['start_offset'])
-        end_offset = start_offset + float(clip_meta['cut_duration'])
+        return start_offset, start_offset + float(clip_meta['cut_duration'])
+    start_offset = float(getattr(getattr(clip, 'moment', None), 'start_time', 0.0) or 0.0)
+    end_offset = float(getattr(getattr(clip, 'moment', None), 'end_time', 0.0) or 0.0)
+    if end_offset <= start_offset:
+        end_offset = start_offset + 5.0
+    return start_offset, end_offset
+
+
+def clip_caption_cues(clip, speed: float = 1.0) -> list[tuple[str, float, float]]:
+    """Lignes de sous-titres du clip : (texte, début, fin) en secondes dans le clip final.
+
+    Utilisé pour le rendu (fichier ASS) et pour l'export du script : les deux
+    donnent donc exactement le même texte aux mêmes instants.
+    """
+    start_offset, end_offset = clip_source_window(clip)
+    # Décalage de la transcription réglé dans l'éditeur, pour toute la vidéo
+    # (> 0 : sous-titres plus tard). Même calcul que l'aperçu.
+    captions_offset = max(-CAPTIONS_OFFSET_LIMIT, min(CAPTIONS_OFFSET_LIMIT, float(clip.video.captions_offset or 0.0)))
+    cues = []
+    # A1-25 : segments lus en base (plus de relecture du VTT pour chaque clip).
+    segments = Segment.objects.filter(
+        video=clip.video, start__lt=end_offset - captions_offset, end__gt=start_offset - captions_offset
+    ).order_by('start')
+    for segment in segments:
+        for text, cue_start, cue_end in _caption_chunks(
+            segment.text, float(segment.start) + captions_offset, float(segment.end) + captions_offset
+        ):
+            if cue_end <= start_offset or cue_start >= end_offset:
+                continue
+            # Temps exprimés dans le clip final (après changement de vitesse).
+            local_start = max(0.0, cue_start - start_offset) / speed
+            local_end = max(local_start + 0.1, (min(cue_end, end_offset) - start_offset) / speed)
+            cues.append((text, local_start, local_end))
+    return cues
+
+
+def _clip_speed(edit_settings: dict | None) -> float:
+    edit_settings = edit_settings or {}
+    speed = float(edit_settings.get('speed_factor') or 1.0) if edit_settings.get('speed_enabled') else 1.0
+    return max(0.5, min(speed, 2.0))
+
+
+def clip_script_text(clip, number: int | None = None) -> str:
+    """Script d'un clip en texte brut : en-tête, lignes horodatées, puis texte continu."""
+    edit = getattr(clip, 'edit', None)  # RelatedObjectDoesNotExist hérite d'AttributeError
+    speed = _clip_speed(edit.to_dict() if edit else None)
+    cues = clip_caption_cues(clip, speed)
+    start_offset, end_offset = clip_source_window(clip)
+
+    def clock(seconds: float) -> str:
+        seconds = max(0.0, seconds)
+        return f'{int(seconds // 3600):d}:{int(seconds % 3600 // 60):02d}:{seconds % 60:04.1f}' if seconds >= 3600 \
+            else f'{int(seconds // 60):02d}:{seconds % 60:04.1f}'
+
+    hashtags = ' '.join(
+        h if str(h).startswith('#') else f'#{h}' for h in (clip.ai_hashtags or []) if str(h).strip()
+    )
+    lines = [
+        f'Titre : {clip.ai_title or "-"}',
+        f'Vidéo : {clip.video.title or clip.video.source_url}',
+        f'Clip {number or clip.pk} — source {clock(start_offset)} → {clock(end_offset)} ({end_offset - start_offset:.0f} s)',
+    ]
+    if hashtags:
+        lines.append(f'Hashtags : {hashtags}')
+    if clip.video.captions_offset:
+        lines.append(f'Décalage de la transcription : {clip.video.captions_offset:+.1f} s')
+    if speed != 1.0:
+        lines.append(f'Vitesse : {speed:.2f}× (temps exprimés dans le clip accéléré)')
+    lines += ['', '== Script horodaté (temps dans le clip) ==', '']
+    if cues:
+        lines += [f'[{clock(start)} → {clock(end)}] {text}' for text, start, end in cues]
+        lines += ['', '== Texte continu ==', '', ' '.join(text for text, _, _ in cues)]
     else:
-        start_offset = float(getattr(getattr(clip, 'moment', None), 'start_time', 0.0) or 0.0)
-        end_offset = float(getattr(getattr(clip, 'moment', None), 'end_time', 0.0) or 0.0)
-        if end_offset <= start_offset:
-            end_offset = start_offset + 5.0
+        lines.append('(aucune transcription sur la durée de ce clip)')
+    return '\n'.join(lines) + '\n'
+
+
+def _build_clip_ass_captions(clip, edit_settings: dict) -> str | None:
+    speed = _clip_speed(edit_settings)
+    start_offset, end_offset = clip_source_window(clip)
 
     caption_style = str(edit_settings.get('captions_style') or 'bold_bottom').lower()
     font_size = int(edit_settings.get('captions_font_size') or 48)
@@ -771,22 +900,14 @@ def _build_clip_ass_captions(clip, edit_settings: dict) -> str | None:
     ]
 
     clip_lines = []
-    # A1-25 : segments lus en base (plus de relecture du VTT pour chaque clip).
-    segments = Segment.objects.filter(video=clip.video, start__lt=end_offset, end__gt=start_offset).order_by('start')
-    for segment in segments:
-        for text, cue_start, cue_end in _caption_chunks(segment.text, float(segment.start), float(segment.end)):
-            if cue_end <= start_offset or cue_start >= end_offset:
-                continue
-            # Temps exprimés dans le clip final (après changement de vitesse).
-            local_start = max(0.0, cue_start - start_offset) / speed
-            local_end = max(local_start + 0.1, (min(cue_end, end_offset) - start_offset) / speed)
-            text = text.replace('{', '(').replace('}', ')')
-            clip_lines.append(
-                'Dialogue: 0,'
-                f'{_format_ass_timestamp(local_start)},'
-                f'{_format_ass_timestamp(local_end)},'
-                f'Default,,0,0,0,,{text}'
-            )
+    for text, local_start, local_end in clip_caption_cues(clip, speed):
+        text = text.replace('{', '(').replace('}', ')')
+        clip_lines.append(
+            'Dialogue: 0,'
+            f'{_format_ass_timestamp(local_start)},'
+            f'{_format_ass_timestamp(local_end)},'
+            f'Default,,0,0,0,,{text}'
+        )
 
     if not clip_lines:
         fallback_text = (
@@ -891,7 +1012,8 @@ def analyze_moments_task(self, video_pk, window_size=5, top_k=5):
             break
 
     with transaction.atomic():
-        Moment.objects.filter(video=video).delete()
+        # Les moments saisis à la main sont conservés : seuls les automatiques sont recalculés.
+        Moment.objects.filter(video=video).exclude(source='manual').delete()
         for rank, w in enumerate(sorted(selected, key=lambda x: x['start']), start=1):
             Moment.objects.create(
                 video=video,
@@ -901,6 +1023,8 @@ def analyze_moments_task(self, video_pk, window_size=5, top_k=5):
                 end_time=w['end'],
                 transcript_excerpt=w['excerpt'],
             )
+
+        Moment.renumber(video)
 
     video.metadata = video.metadata or {}
     video.metadata['analyzed'] = True
@@ -943,12 +1067,22 @@ def cut_clips_task(self, video_pk, max_clips=5, clip_duration=30, speed=1.0):
     clips_root = Path(settings.MEDIA_ROOT) / 'videos' / 'clips' / (video.video_id or str(video.id))
     clips_root.mkdir(parents=True, exist_ok=True)
 
-    moments = list(Moment.objects.filter(video=video).order_by('rank')[:int(max_clips)])
-    if not moments:
-        video.metadata = video.metadata or {}
-        video.metadata['cut_error'] = 'no moments to cut'
-        video.save()
-        return {'error': 'no moments found'}
+    chosen = list(Moment.objects.filter(video=video, selected=True).order_by('rank'))
+    if chosen:
+        # Moments choisis à la main : on découpe ceux qui n'ont pas encore de clip,
+        # sans dupliquer les clips existants (les découpes en échec sont refaites).
+        Clip.objects.filter(video=video, moment__in=chosen, status='error').delete()
+        already_cut = set(Clip.objects.filter(video=video, moment__in=chosen).values_list('moment_id', flat=True))
+        moments = [m for m in chosen if m.pk not in already_cut]
+        max_clips = len(moments)
+        logger.info('Cut uses %s selected moments (%s already cut)', len(chosen), len(already_cut))
+    else:
+        moments = list(Moment.objects.filter(video=video).order_by('rank')[:int(max_clips)])
+        if not moments:
+            video.metadata = video.metadata or {}
+            video.metadata['cut_error'] = 'no moments to cut'
+            video.save()
+            return {'error': 'no moments found'}
 
     results = []
     for m in moments:
@@ -957,11 +1091,16 @@ def cut_clips_task(self, video_pk, max_clips=5, clip_duration=30, speed=1.0):
         clip = Clip.objects.create(video=video, moment=m, status='processing')
         out_path = clips_root / f'clip_{m.pk}.mp4'
         moment_length = max(1.0, float(m.end_time - m.start_time))
-        target_duration = cut_duration if cut_duration > 0 else moment_length
-        midpoint = float(m.start_time) + moment_length / 2
-        half = target_duration / 2
-        start = max(0.0, midpoint - half)
-        duration = target_duration
+        if m.source == 'manual':
+            # Moment saisi à la main : on découpe exactement ses bornes.
+            start = max(0.0, float(m.start_time))
+            duration = moment_length
+        else:
+            target_duration = cut_duration if cut_duration > 0 else moment_length
+            midpoint = float(m.start_time) + moment_length / 2
+            half = target_duration / 2
+            start = max(0.0, midpoint - half)
+            duration = target_duration
         try:
             logger.info('Cutting clip for moment %s: start=%.2fs raw_duration=%.2fs (speed=%s -> final=%.2fs)', m.pk, start, duration, _speed, float(clip_duration))
             (ffmpeg
@@ -974,7 +1113,10 @@ def cut_clips_task(self, video_pk, max_clips=5, clip_duration=30, speed=1.0):
 
             clip.file_path = str(out_path)
             clip.status = 'cut'  # A5-06 : « done » laissait croire que le clip était rendu
-            final_duration = float(clip_duration) if float(clip_duration) > 0 else (duration / _speed if _speed > 0 else duration)
+            if m.source == 'manual' or float(clip_duration) <= 0:
+                final_duration = duration / _speed if _speed > 0 else duration
+            else:
+                final_duration = float(clip_duration)
             clip.metadata = {
                 'duration': final_duration,
                 'score': m.score,
@@ -1350,9 +1492,7 @@ def full_pipeline_task(self, video_pk, options=None):
         return {'error': message, 'step': 'transcribe'}
 
     if not broker_is_available():
-        steps = [
-            (download_video_task, (video_pk,)),
-        ]
+        steps = [] if already_downloaded(video) else [(download_video_task, (video_pk,))]
         if not has_segments:
             steps.append((transcribe_video_task, (video_pk, options.get('model_size', 'small'))))
         steps += [

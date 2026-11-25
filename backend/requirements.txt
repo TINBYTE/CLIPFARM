@@ -4,7 +4,7 @@ psycopg2-binary
 celery[redis]
 django-cors-headers
 python-dotenv
-yt-dlp
+yt-dlp[default,deno]  # moteur JS requis par YouTube (erreur 403 sinon)
 faster-whisper
 spacy>=3.8.0
 fr-core-news-sm @ https://github.com/explosion/spacy-models/releases/download/fr_core_news_sm-3.8.0/fr_core_news_sm-3.8.0-py3-none-any.whl

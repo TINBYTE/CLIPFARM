@@ -1,4 +1,5 @@
 import uuid
+from pathlib import Path
 from django.db import models
 from django.utils import timezone
 
@@ -25,6 +26,8 @@ class Video(models.Model):
     downloads_path = models.CharField(max_length=2048, blank=True)
     is_playlist = models.BooleanField(default=False)
     playlist_size = models.IntegerField(default=1)
+    # Décalage de toute la transcription, en secondes (> 0 : sous-titres plus tard).
+    captions_offset = models.FloatField(default=0.0)
     progress_percentage = models.IntegerField(default=0)
     celery_task_id = models.CharField(max_length=255, blank=True)
     downloaded_count = models.IntegerField(default=0)
@@ -61,7 +64,32 @@ class Moment(models.Model):
     end_time = models.FloatField()
     transcript_excerpt = models.TextField(blank=True)
     summary = models.TextField(blank=True)
+    # Choisi par l'utilisateur pour être découpé. Si au moins un moment de la vidéo
+    # est coché, l'étape « Découper » ne traite que ceux-là.
+    selected = models.BooleanField(default=False)
+    # 'auto' : trouvé par l'analyse (recalculé à chaque analyse) ;
+    # 'manual' : saisi à la main, conservé et découpé à ses bornes exactes.
+    source = models.CharField(max_length=10, default='auto')
     created_at = models.DateTimeField(default=timezone.now)
+
+    @property
+    def is_manual(self):
+        return self.source == 'manual'
+
+    @staticmethod
+    def renumber(video):
+        """Rang = ordre chronologique, moments auto et manuels confondus."""
+        for rank, m in enumerate(Moment.objects.filter(video=video).order_by('start_time', 'pk'), start=1):
+            if m.rank != rank:
+                Moment.objects.filter(pk=m.pk).update(rank=rank)
+
+    def fill_excerpt(self):
+        """Extrait de la transcription couvrant [start_time, end_time] (décalage de la vidéo pris en compte)."""
+        offset = float(self.video.captions_offset or 0.0)
+        texts = self.video.segments.filter(
+            start__lt=self.end_time - offset, end__gt=self.start_time - offset
+        ).order_by('start').values_list('text', flat=True)
+        self.transcript_excerpt = ' '.join(t.strip() for t in texts if t and t.strip())[:4000]
 
     def __str__(self):
         return f"Moment {self.pk} ({self.start_time}-{self.end_time})"
@@ -78,7 +106,17 @@ class Clip(models.Model):
     ai_title = models.CharField(max_length=256, blank=True)
     ai_description = models.TextField(blank=True)
     ai_hashtags = models.JSONField(null=True, blank=True)
+    # Date à laquelle le clip a été marqué « déployé » (publié) ; vide = pas encore déployé.
+    deployed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
+
+    @property
+    def is_deployed(self):
+        return self.deployed_at is not None
+
+    @property
+    def file_name(self):
+        return Path(self.file_path).name if self.file_path else ''
 
     def __str__(self):
         return f"Clip {self.pk} for video {self.video_id if hasattr(self, 'video_id') else self.video.pk}"

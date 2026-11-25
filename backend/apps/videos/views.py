@@ -3,11 +3,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.pagination import PageNumberPagination
 from django.shortcuts import get_object_or_404
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from pathlib import Path
 import logging
+import re
 import threading
 import shutil
 
@@ -23,6 +24,10 @@ from .serializers import (
     ClipEditUpdateSerializer,
 )
 from .tasks import (
+    _clip_speed,
+    clip_caption_cues,
+    clip_source_window,
+    clip_script_text,
     download_video_task,
     download_video_or_playlist_task,
     transcribe_video_task,
@@ -46,11 +51,32 @@ class StandardPagination(PageNumberPagination):
     page_size = 20
 
 
+def _youtube_id(url):
+    match = re.search(r'(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})', url or '')
+    return match.group(1) if match else None
+
+
 @method_decorator(csrf_exempt, name='dispatch')
 class VideoListCreateView(generics.ListCreateAPIView):
     queryset = Video.objects.all().order_by('-created_at')
     serializer_class = VideoSerializer
     pagination_class = StandardPagination
+
+    def create(self, request, *args, **kwargs):
+        # A2-26 : une même vidéo YouTube partage ses dossiers sur le disque. Une
+        # seconde fiche, puis sa suppression, effaçait les fichiers de la première :
+        # on renvoie donc la fiche existante au lieu d'en créer une autre.
+        if not request.data.get('is_playlist'):
+            youtube_id = _youtube_id(request.data.get('source_url', ''))
+            if youtube_id:
+                existing = Video.objects.filter(video_id=youtube_id).order_by('created_at').first()
+                if existing is None:
+                    existing = Video.objects.filter(source_url__contains=youtube_id).order_by('created_at').first()
+                if existing is not None:
+                    data = self.get_serializer(existing).data
+                    data['already_exists'] = True
+                    return Response(data, status=status.HTTP_200_OK)
+        return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
         video = serializer.save(status='pending')
@@ -63,6 +89,26 @@ class VideoListCreateView(generics.ListCreateAPIView):
             download_video_or_playlist_task.apply(args=(str(video.pk), is_playlist))
 
         threading.Thread(target=launch_download, daemon=True).start()
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class VideoCaptionsOffsetView(APIView):
+    """Décalage de toute la transcription (s), appliqué à l'aperçu et aux rendus."""
+
+    def patch(self, request, pk):
+        from .tasks import CAPTIONS_OFFSET_LIMIT
+        video = get_object_or_404(Video, pk=pk)
+        try:
+            offset = float(request.data.get('captions_offset'))
+        except (TypeError, ValueError):
+            return Response({'error': 'captions_offset doit être un nombre.'}, status=status.HTTP_400_BAD_REQUEST)
+        if abs(offset) > CAPTIONS_OFFSET_LIMIT:
+            return Response(
+                {'error': f'Décalage limité à ±{CAPTIONS_OFFSET_LIMIT:g} s.'}, status=status.HTTP_400_BAD_REQUEST
+            )
+        video.captions_offset = round(offset, 2)
+        video.save(update_fields=['captions_offset', 'updated_at'])
+        return Response({'captions_offset': video.captions_offset})
 
 
 class VideoDetailView(generics.RetrieveAPIView):
@@ -91,6 +137,12 @@ STEP_MESSAGES = {
 }
 
 
+ERROR_KEYS = (
+    'pipeline_exception', 'download_exception', 'transcribe_error', 'transcribe_exception',
+    'clip_generation_error', 'analyze_error', 'cut_error',
+)
+
+
 def _set_video_runtime_state(video, *, step=None, progress=None, status_value=None, message=None):
     video.metadata = video.metadata or {}
     if step is not None:
@@ -102,7 +154,13 @@ def _set_video_runtime_state(video, *, step=None, progress=None, status_value=No
         video.metadata['current_progress'] = video.progress_percentage
     if status_value is not None:
         video.status = status_value
-    video.save(update_fields=['metadata', 'progress_percentage', 'status', 'updated_at'])
+        if status_value == 'processing':
+            # A3-10 : un nouveau lancement efface les erreurs des essais précédents.
+            for key in ERROR_KEYS:
+                video.metadata.pop(key, None)
+            # A2-05 : sans cela, une vidéo arrêtée une fois l'était à chaque relance.
+            video.cancel_requested = False
+    video.save(update_fields=['metadata', 'progress_percentage', 'status', 'cancel_requested', 'updated_at'])
 
 
 def _mark_video_cancelled(video, step=None):
@@ -297,18 +355,116 @@ class VideoStatusView(APIView):
 
         for key in ['pipeline_exception', 'download_exception', 'transcribe_error', 'transcribe_exception', 'clip_generation_error', 'analyze_error', 'cut_error']:
             if metadata.get(key):
-                info['error'] = metadata.get(key)
+                # yt-dlp colore ses messages : on retire les codes ANSI ([0;31m...).
+                info['error'] = re.sub(r'\x1b\[[0-9;]*m|\[[0-9;]*m', '', str(metadata.get(key))).strip()
                 break
         return Response(info)
 
 
+class MomentPagination(PageNumberPagination):
+    # Moments automatiques (≤ 20) + manuels : tous sur une page pour le sélecteur.
+    page_size = 200
+
+
+@method_decorator(csrf_exempt, name='dispatch')
 class VideoMomentsListView(generics.ListAPIView):
     serializer_class = MomentSerializer
-    pagination_class = StandardPagination
+    pagination_class = MomentPagination
 
     def get_queryset(self):
         video_pk = self.kwargs.get('pk')
-        return Moment.objects.filter(video__pk=video_pk).order_by('rank')
+        return Moment.objects.filter(video__pk=video_pk).prefetch_related('clips').order_by('rank')
+
+    def post(self, request, pk):
+        """Ajoute un moment manuel : {"start_time": 750.0, "end_time": 785.5}. Il est coché d'office."""
+        video = get_object_or_404(Video, pk=pk)
+        bounds, error = _moment_bounds(video, request.data)
+        if error:
+            return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+        moment = Moment(video=video, source='manual', selected=True, score=0.0, start_time=bounds[0], end_time=bounds[1])
+        moment.fill_excerpt()
+        moment.save()
+        Moment.renumber(video)
+        moment.refresh_from_db()
+        return Response(MomentSerializer(moment).data, status=status.HTTP_201_CREATED)
+
+
+MAX_MOMENT_SECONDS = 600
+
+
+def _moment_bounds(video, data, current=None):
+    """Valide start_time / end_time (secondes). Renvoie ((start, end), None) ou (None, message)."""
+    try:
+        start = float(data.get('start_time', current.start_time if current else None))
+        end = float(data.get('end_time', current.end_time if current else None))
+    except (TypeError, ValueError):
+        return None, 'Début et fin doivent être des nombres de secondes.'
+    if start < 0:
+        return None, 'Le début doit être positif.'
+    if end - start < 1:
+        return None, 'La fin doit être au moins 1 seconde après le début.'
+    if end - start > MAX_MOMENT_SECONDS:
+        return None, f'Un moment ne peut pas dépasser {MAX_MOMENT_SECONDS // 60} minutes.'
+    try:
+        duration = float((video.metadata or {}).get('duration') or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    if duration and start >= duration:
+        return None, 'Le début dépasse la durée de la vidéo.'
+    if duration:
+        end = min(end, duration)
+    return (round(start, 2), round(end, 2)), None
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class MomentDetailView(APIView):
+    """Modifier les bornes d'un moment (il devient manuel) ou le supprimer."""
+
+    def patch(self, request, pk):
+        moment = get_object_or_404(Moment.objects.select_related('video'), pk=pk)
+        bounds, error = _moment_bounds(moment.video, request.data, current=moment)
+        if error:
+            return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+        if bounds != (moment.start_time, moment.end_time):
+            moment.start_time, moment.end_time = bounds
+            moment.source = 'manual'
+            moment.fill_excerpt()
+            # Le clip déjà découpé ne correspond plus : on le détache (il reste dans la liste
+            # des clips) pour que « Découper » puisse refaire ce moment.
+            moment.clips.update(moment=None)
+        if 'selected' in request.data:
+            moment.selected = bool(request.data.get('selected'))
+        moment.save()
+        Moment.renumber(moment.video)
+        moment.refresh_from_db()
+        return Response(MomentSerializer(moment).data)
+
+    def delete(self, request, pk):
+        moment = get_object_or_404(Moment, pk=pk)
+        video = moment.video
+        moment.delete()  # les clips associés sont conservés (moment = NULL)
+        Moment.renumber(video)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class VideoMomentSelectionView(APIView):
+    """Enregistre les moments choisis pour la découpe : {"moment_ids": [1, 2, ...]}."""
+
+    def post(self, request, pk):
+        video = get_object_or_404(Video, pk=pk)
+        ids = request.data.get('moment_ids')
+        if not isinstance(ids, list):
+            return Response({'error': 'moment_ids doit être une liste'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            ids = {int(i) for i in ids}
+        except (TypeError, ValueError):
+            return Response({'error': 'moment_ids invalides'}, status=status.HTTP_400_BAD_REQUEST)
+        moments = Moment.objects.filter(video=video)
+        moments.filter(pk__in=ids).update(selected=True)
+        moments.exclude(pk__in=ids).update(selected=False)
+        selected = list(moments.filter(selected=True).order_by('rank').values_list('pk', flat=True))
+        return Response({'selected': selected})
 
 
 class VideoClipsListView(generics.ListAPIView):
@@ -331,6 +487,9 @@ class VideoDeleteView(APIView):
         if video.metadata and video.metadata.get('transcript_path'):
             transcript_path = Path(video.metadata['transcript_path'])
         rendered_dir = Path(video.downloads_path).parent.parent / 'rendered' / (video.video_id or str(video.pk)) if video.downloads_path else None
+        # A2-26 : dossiers partagés avec une autre fiche de la même vidéo -> on les garde.
+        if video.video_id and Video.objects.filter(video_id=video.video_id).exclude(pk=video.pk).exists():
+            downloads_path = transcript_path = rendered_dir = None
 
         for clip_path in clip_paths:
             if clip_path.exists():
@@ -383,11 +542,17 @@ class VideoStepActionView(APIView):
                         message='Pipeline terminé',
                     )
                 else:
+                    # Certaines tâches (analyse, rendu, métadonnées) laissent le
+                    # statut à « processing » : on revient à un statut de repos,
+                    # sinon l'interface affiche l'étape « en cours » indéfiniment.
+                    final_status = video.status
+                    if final_status == 'processing':
+                        final_status = 'done' if video.clips.exists() else 'downloaded'
                     _set_video_runtime_state(
                         video,
                         step=step,
                         progress=100 if step in ['render', 'metadata'] else min(100, STEP_PROGRESS.get(step, 10) + 20),
-                        status_value=video.status if video.status != 'error' else 'error',
+                        status_value=final_status,
                         message=f'Étape terminée: {step}',
                     )
             except Exception as exc:
@@ -402,7 +567,7 @@ class VideoStepActionView(APIView):
 
 
 class ClipListView(generics.ListAPIView):
-    """Bibliothèque de tous les clips (A3-14). Filtres : ?video=<uuid>, ?state=ready|pending."""
+    """Bibliothèque de tous les clips (A3-14). Filtres : ?video=<uuid>, ?state=ready|pending|to_deploy|deployed."""
     serializer_class = ClipSerializer
     pagination_class = StandardPagination
 
@@ -418,6 +583,10 @@ class ClipListView(generics.ListAPIView):
             qs = qs.filter(rendered)
         elif state == 'pending':
             qs = qs.exclude(rendered)
+        elif state == 'to_deploy':
+            qs = qs.filter(rendered, deployed_at__isnull=True)
+        elif state == 'deployed':
+            qs = qs.filter(deployed_at__isnull=False)
         return qs
 
 
@@ -462,6 +631,91 @@ class ClipRegenerateView(APIView):
         return Response({'task_id': None, 'mode': 'thread'}, status=status.HTTP_202_ACCEPTED)
 
 
+def _attachment_header(filename, fallback):
+    """Content-Disposition avec un nom ASCII de secours (filename=) et le nom complet UTF-8 (filename*=).
+
+    Certains navigateurs / gestionnaires de téléchargement ignorent filename* et
+    retomberaient sinon sur le dernier segment de l'URL, sans extension.
+    """
+    from urllib.parse import quote
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename)}"
+
+
+def _script_filename(clip, number):
+    """Nom de fichier lisible : clip-03-premiers-mots-du-titre.txt"""
+    words = re.sub(r'[^\w\s-]', '', clip.ai_title or '', flags=re.UNICODE).split()
+    slug = '-'.join(words[:6])[:60].strip('-') or f'clip-{clip.pk}'
+    return f'clip-{number:02d}-{slug}.txt'
+
+
+def _clip_numbers(video):
+    """Numéro d'affichage (1, 2, 3…) de chaque clip, dans l'ordre de l'éditeur."""
+    return {pk: i for i, pk in enumerate(video.clips.order_by('id').values_list('pk', flat=True), start=1)}
+
+
+class ClipScriptDataView(APIView):
+    """Titre, hashtags et script du clip (JSON) pour l'affichage dans l'éditeur."""
+
+    def get(self, request, pk):
+        clip = get_object_or_404(Clip.objects.select_related('video'), pk=pk)
+        number = _clip_numbers(clip.video).get(clip.pk, 1)
+        edit = getattr(clip, 'edit', None)
+        speed = _clip_speed(edit.to_dict() if edit else None)
+        start, end = clip_source_window(clip)
+        cues = [{'text': t, 'start': round(a, 2), 'end': round(b, 2)} for t, a, b in clip_caption_cues(clip, speed)]
+        return Response({
+            'id': clip.pk,
+            'number': number,
+            'title': clip.ai_title or '',
+            'hashtags': [h if str(h).startswith('#') else f'#{h}' for h in (clip.ai_hashtags or []) if str(h).strip()],
+            'video_title': clip.video.title or '',
+            'source_start': start,
+            'source_end': end,
+            'captions_offset': clip.video.captions_offset or 0.0,
+            'speed': speed,
+            'cues': cues,
+            'text': ' '.join(c['text'] for c in cues),
+            'script_txt': clip_script_text(clip, number),
+            'filename': _script_filename(clip, number),
+        })
+
+
+class ClipScriptView(APIView):
+    """Script du clip en .txt (mêmes lignes et mêmes temps que les sous-titres incrustés)."""
+
+    def get(self, request, pk):
+        clip = get_object_or_404(Clip.objects.select_related('video'), pk=pk)
+        number = _clip_numbers(clip.video).get(clip.pk, 1)
+        # BOM : le Bloc-notes et Excel reconnaissent l'UTF-8 (texte arabe lisible).
+        response = HttpResponse('\ufeff' + clip_script_text(clip, number), content_type='text/plain; charset=utf-8')
+        response['Content-Disposition'] = _attachment_header(_script_filename(clip, number), f'clip-{number:02d}.txt')
+        return response
+
+
+class VideoScriptsZipView(APIView):
+    """Scripts .txt de tous les clips d'une vidéo, dans une archive .zip."""
+
+    def get(self, request, pk):
+        import io
+        import zipfile
+        video = get_object_or_404(Video, pk=pk)
+        numbers = _clip_numbers(video)
+        if not numbers:
+            return Response({'error': 'Aucun clip pour cette vidéo.'}, status=status.HTTP_404_NOT_FOUND)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for clip in video.clips.select_related('video').order_by('id'):
+                archive.writestr(
+                    _script_filename(clip, numbers[clip.pk]),
+                    ('\ufeff' + clip_script_text(clip, numbers[clip.pk])).encode('utf-8'),
+                )
+        base = re.sub(r'[^\w\s-]', '', video.title or '', flags=re.UNICODE).split()
+        name = f"scripts-{'-'.join(base[:6])[:60].strip('-') or video.video_id or video.pk}.zip"
+        response = HttpResponse(buffer.getvalue(), content_type='application/zip')
+        response['Content-Disposition'] = _attachment_header(name, f'scripts-{video.video_id or video.pk}.zip')
+        return response
+
+
 class ClipDownloadView(APIView):
     def get(self, request, pk):
         clip = get_object_or_404(Clip, pk=pk)
@@ -473,7 +727,9 @@ class ClipDownloadView(APIView):
         from django.utils.text import slugify
         nice_name = slugify(clip.ai_title or '', allow_unicode=True)[:60]
         filename = f'{nice_name}-{clip.pk}{path.suffix}' if nice_name else path.name
-        return FileResponse(open(path, 'rb'), as_attachment=True, filename=filename)
+        response = FileResponse(open(path, 'rb'), content_type='video/mp4' if path.suffix.lower() == '.mp4' else None)
+        response['Content-Disposition'] = _attachment_header(filename, f'clip-{clip.pk}{path.suffix}')
+        return response
 
 
 class DashboardView(APIView):

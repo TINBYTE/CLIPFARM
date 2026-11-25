@@ -27,11 +27,12 @@ class VideoSerializer(serializers.ModelSerializer):
             'downloads_path', 'metadata', 'created_at', 'updated_at',
             'is_playlist', 'playlist_size', 'progress_percentage', 'downloaded_count',
             'celery_task_id', 'language', 'moments_count', 'clips_count', 'segments_count',
-            'video_url', 'thumbnail', 'duration',
+            'video_url', 'thumbnail', 'duration', 'captions_offset',
         ]
         read_only_fields = [
             'id', 'title', 'video_id', 'status', 'downloads_path', 'metadata',
             'created_at', 'updated_at', 'progress_percentage', 'downloaded_count', 'celery_task_id',
+            'captions_offset',
         ]
 
     def get_video_url(self, obj):
@@ -88,9 +89,16 @@ from .models import Moment, Clip
 
 
 class MomentSerializer(serializers.ModelSerializer):
+    clip_id = serializers.SerializerMethodField()
+
     class Meta:
         model = Moment
-        fields = ('id', 'rank', 'score', 'start_time', 'end_time', 'transcript_excerpt')
+        fields = ('id', 'rank', 'score', 'start_time', 'end_time', 'transcript_excerpt', 'selected', 'source', 'clip_id')
+
+    def get_clip_id(self, obj):
+        # Clip déjà découpé pour ce moment (hors échecs), sinon None.
+        clips = [c for c in obj.clips.all() if c.status != 'error']
+        return clips[0].pk if clips else None
 
 
 class ClipSerializer(serializers.ModelSerializer):
@@ -102,17 +110,19 @@ class ClipSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Clip
-        fields = ('id', 'video', 'video_title', 'moment', 'status', 'file_path', 'ai_title', 'ai_description', 'ai_hashtags', 'video_url', 'segments', 'metadata', 'rendered_at', 'is_rendered', 'created_at')
+        fields = ('id', 'video', 'video_title', 'moment', 'status', 'file_path', 'file_name', 'is_deployed', 'deployed_at', 'ai_title', 'ai_description', 'ai_hashtags', 'video_url', 'segments', 'metadata', 'rendered_at', 'is_rendered', 'created_at')
 
     def get_video_title(self, obj):
         return obj.video.title if obj.video_id else ''
 
     def get_is_rendered(self, obj):
         path = (obj.file_path or '').replace('\\', '/')
-        return bool(obj.rendered_at) or '/rendered/' in path
+        rendered = bool(obj.rendered_at) or '/rendered/' in path
+        # Fichier effacé du disque : le clip est à rendre de nouveau.
+        return rendered and bool(obj.file_path) and Path(obj.file_path).exists()
 
     def get_video_url(self, obj):
-        if not obj.file_path:
+        if not obj.file_path or not Path(obj.file_path).exists():
             return None
         try:
             rel = Path(obj.file_path).relative_to(settings.MEDIA_ROOT)
@@ -140,7 +150,13 @@ class ClipSerializer(serializers.ModelSerializer):
             start, end = obj.moment.start_time, obj.moment.end_time
         else:
             return []
-        segments = obj.video.segments.filter(start__lt=end, end__gt=start).order_by('start')
+        # Contexte avant/après le clip, pour recaler la transcription dans l'éditeur
+        # (fenêtre tenant compte du décalage de la vidéo).
+        offset = float(obj.video.captions_offset or 0.0)
+        context = 30.0
+        segments = obj.video.segments.filter(
+            start__lt=end - offset + context, end__gt=start - offset - context
+        ).order_by('start')
         return [{'start': s.start, 'end': s.end, 'text': s.text} for s in segments]
 
 
@@ -151,11 +167,11 @@ class ClipDetailSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Clip
-        fields = ('id', 'video', 'moment', 'status', 'file_path', 'rendered_at', 'ai_title', 'ai_description', 'ai_hashtags', 'metadata', 'created_at', 'video_url', 'segments')
-        read_only_fields = ('id', 'video', 'moment', 'status', 'file_path', 'rendered_at', 'created_at')
+        fields = ('id', 'video', 'moment', 'status', 'file_path', 'file_name', 'is_deployed', 'deployed_at', 'rendered_at', 'ai_title', 'ai_description', 'ai_hashtags', 'metadata', 'created_at', 'video_url', 'segments')
+        read_only_fields = ('id', 'video', 'moment', 'status', 'file_path', 'file_name', 'is_deployed', 'deployed_at', 'rendered_at', 'created_at')
 
     def get_video_url(self, obj):
-        if not obj.file_path:
+        if not obj.file_path or not Path(obj.file_path).exists():
             return None
         try:
             rel = Path(obj.file_path).relative_to(settings.MEDIA_ROOT)
@@ -183,14 +199,31 @@ class ClipDetailSerializer(serializers.ModelSerializer):
             start, end = obj.moment.start_time, obj.moment.end_time
         else:
             return []
-        segments = obj.video.segments.filter(start__lt=end, end__gt=start).order_by('start')
+        # Contexte avant/après le clip, pour recaler la transcription dans l'éditeur
+        # (fenêtre tenant compte du décalage de la vidéo).
+        offset = float(obj.video.captions_offset or 0.0)
+        context = 30.0
+        segments = obj.video.segments.filter(
+            start__lt=end - offset + context, end__gt=start - offset - context
+        ).order_by('start')
         return [{'start': s.start, 'end': s.end, 'text': s.text} for s in segments]
 
 
 class ClipUpdateSerializer(serializers.ModelSerializer):
+    # Bascule « déployé » : true pose deployed_at (conservé s'il existait), false l'efface.
+    is_deployed = serializers.BooleanField(required=False)
+
     class Meta:
         model = Clip
-        fields = ('ai_title', 'ai_description', 'ai_hashtags')
+        fields = ('ai_title', 'ai_description', 'ai_hashtags', 'is_deployed', 'deployed_at')
+        read_only_fields = ('deployed_at',)
+
+    def update(self, instance, validated_data):
+        if 'is_deployed' in validated_data:
+            from django.utils import timezone
+            deployed = validated_data.pop('is_deployed')
+            instance.deployed_at = (instance.deployed_at or timezone.now()) if deployed else None
+        return super().update(instance, validated_data)
 
 
 class PipelineTriggerSerializer(serializers.Serializer):
@@ -264,7 +297,7 @@ class ClipEditUpdateSerializer(serializers.ModelSerializer):
             'music_enabled', 'music_volume', 'music_fade_in', 'music_fade_out',
             'speed_enabled', 'speed_factor', 'mirror_enabled', 'mirror_direction', 'settings'
         )
-    
+
     def update(self, instance, validated_data):
         """Update ClipEdit with either individual fields or settings dict."""
         settings_dict = validated_data.pop('settings', None)

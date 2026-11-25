@@ -32,6 +32,14 @@ if errorlevel 1 (
     exit /b 1
 )
 echo [OK] Python detecte.
+rem Les outils du venv (deno pour yt-dlp, celery...) doivent etre dans le PATH des services.
+if exist "%CD%\.venv\Scripts" set "PATH=%CD%\.venv\Scripts;%PATH%"
+rem YouTube exige un moteur JavaScript : yt-dlp-ejs + deno (audit A6, erreur 403).
+"%PYTHON_CMD%" -c "import yt_dlp_ejs, deno" >nul 2>nul
+if errorlevel 1 (
+    echo [INFO] Installation de yt-dlp[default,deno] pour contourner l'erreur 403 de YouTube...
+    "%PYTHON_CMD%" -m pip install -U "yt-dlp[default,deno]"
+)
 
 echo [2/7] Verification des dossiers projet...
 if not exist "%BACKEND_DIR%\manage.py" (
@@ -103,7 +111,7 @@ echo [7/7] Ouverture de la fenetre de logs...
 timeout /t 2 >nul
 set "LOG_FILE=%BACKEND_DIR%\logs\clipfarm.log"
 if not exist "%LOG_FILE%" type nul > "%LOG_FILE%"
-start "CLIPFARM Logs" powershell -NoExit -Command "Write-Host '=== CLIPFARM - Logs en temps reel ===' -ForegroundColor Cyan; Write-Host 'Surveillance de backend\logs\clipfarm.log...' -ForegroundColor Gray; Write-Host ''; Get-Content -Path '%LOG_FILE%' -Wait -Tail 0"
+start "CLIPFARM Logs" powershell -NoExit -Command "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Write-Host '=== CLIPFARM - Logs en temps reel ===' -ForegroundColor Cyan; Write-Host 'Surveillance de backend\logs\clipfarm.log...' -ForegroundColor Gray; Write-Host ''; Get-Content -Path '%LOG_FILE%' -Encoding UTF8 -Wait -Tail 0"
 
 echo.
 echo ============================================

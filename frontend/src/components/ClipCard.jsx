@@ -4,6 +4,7 @@ import { Download, Sparkles, Trash2, Copy, Check, Paintbrush, Film } from 'lucid
 import StatusBadge from './StatusBadge'
 import { mediaUrl } from '../api/videos'
 import { downloadClipUrl } from '../api/clips'
+import { ClipFileName, DeployToggle } from './ClipDeploy'
 import { formatDuration } from './ui'
 
 const clipState = (clip) => (clip.status === 'rendering' ? 'rendering' : clip.status === 'error' ? 'error' : clip.is_rendered ? 'rendered' : 'cut')
@@ -41,6 +42,11 @@ export default function ClipCard({ clip, index, videoId, onRegenerate, onDelete 
         <div className="pointer-events-none absolute left-2 top-2">
           <StatusBadge status={clipState(clip)} size="sm" className="bg-white/90 backdrop-blur" />
         </div>
+        {clip.is_deployed && (
+          <div className="pointer-events-none absolute right-2 top-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white shadow">
+            Déployé
+          </div>
+        )}
       </div>
 
       <div className="flex flex-1 flex-col gap-2 p-3.5">
@@ -57,6 +63,8 @@ export default function ClipCard({ clip, index, videoId, onRegenerate, onDelete 
           )}
         </div>
 
+        <ClipFileName clip={clip} className="w-full" />
+
         <div className="mt-auto flex items-center gap-1 pt-1">
           {editorVideoId && (
             <Link to={`/videos/${editorVideoId}/editor?clip=${clip.id}`} className="action-button-secondary btn-sm flex-1">
@@ -64,6 +72,7 @@ export default function ClipCard({ clip, index, videoId, onRegenerate, onDelete 
               Éditer
             </Link>
           )}
+          <DeployToggle clip={clip} compact className="h-8 w-8 !px-0" />
           <a
             className={`icon-button ${clip.is_rendered ? '' : 'pointer-events-none opacity-40'}`}
             href={clip.is_rendered ? downloadClipUrl(clip.id) : undefined}

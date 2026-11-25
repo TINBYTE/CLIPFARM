@@ -8,6 +8,7 @@ import {
   Trash2,
   Paintbrush,
   ExternalLink,
+  Copy,
   Download,
   Mic2,
   Search,
@@ -25,6 +26,7 @@ import { deleteClip, regenerateClipMetadata } from '../api/clips'
 import ClipCard from '../components/ClipCard'
 import StatusBadge from '../components/StatusBadge'
 import TranscriptionPanel from '../components/TranscriptionPanel'
+import MomentPicker from '../components/MomentPicker'
 import VideoThumb from '../components/VideoThumb'
 import { EmptyState, ErrorState, ProgressBar, Spinner, formatDuration, isRunning, useToast } from '../components/ui'
 import { cn } from '../lib/utils'
@@ -94,6 +96,31 @@ function StepRow({ step, label, summary, done, active, disabled, onRun, children
       </div>
       {children && <div className="ml-10 mt-3">{children}</div>}
     </li>
+  )
+}
+
+/** Lien de la vidéo source, affiché en entier, avec copie dans le presse-papiers. */
+function SourceLink({ url }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch {
+      /* presse-papiers indisponible */
+    }
+  }
+  return (
+    <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
+      <a href={url} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-sky-700 hover:text-sky-900 hover:underline" title="Ouvrir la vidéo source">
+        <ExternalLink size={12} className="shrink-0" />
+        <span className="truncate">{url}</span>
+      </a>
+      <button type="button" onClick={copy} className="shrink-0 text-zinc-400 hover:text-zinc-700" aria-label="Copier le lien" title="Copier le lien">
+        {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+      </button>
+    </div>
   )
 }
 
@@ -188,6 +215,14 @@ export default function VideoDetail() {
     },
   })
 
+  const playMoment = (moment) => {
+    const player = sourceRef.current
+    if (!player) return
+    player.currentTime = moment.start_time
+    player.play().catch(() => {})
+    player.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
+
   const runStep = (step) => {
     const needsImport = transcriptionMode === 'import' && !(video?.segments_count > 0)
     if (needsImport && (step === 'transcribe' || step === 'pipeline')) {
@@ -201,6 +236,7 @@ export default function VideoDetail() {
   const steps = useMemo(() => {
     const rendered = clips.filter((c) => c.is_rendered).length
     const titled = clips.filter((c) => c.ai_title).length
+    const chosen = moments.filter((m) => m.selected).length
     return [
       { key: 'download', done: Boolean(video?.downloads_path), summary: video?.downloads_path ? 'Source téléchargée' : 'Récupère la vidéo depuis YouTube' },
       {
@@ -208,12 +244,20 @@ export default function VideoDetail() {
         done: (video?.segments_count || 0) > 0,
         summary: video?.segments_count ? `${video.segments_count} segments` : transcriptionMode === 'import' ? 'Import depuis un site externe' : 'Whisper sur cette machine',
       },
-      { key: 'analyze', done: moments.length > 0, summary: moments.length ? `${moments.length} moments forts` : 'Repère les meilleurs passages' },
-      { key: 'cut', done: clips.length > 0, summary: clips.length ? `${clips.length} clips découpés` : 'Découpe les moments retenus' },
+      {
+        key: 'analyze',
+        done: moments.length > 0,
+        summary: moments.length ? `${moments.length} moments · coche ceux à découper ou ajoute les tiens` : 'Repère les meilleurs passages, ou ajoute tes moments à la main',
+      },
+      {
+        key: 'cut',
+        done: clips.length > 0,
+        summary: [clips.length ? `${clips.length} clips découpés` : 'Découpe les moments retenus', chosen ? `${chosen} moments choisis` : null].filter(Boolean).join(' · '),
+      },
       { key: 'render', done: clips.length > 0 && rendered === clips.length, summary: clips.length ? `${rendered}/${clips.length} clips en 9:16` : 'Format vertical, fond flou' },
       { key: 'metadata', done: clips.length > 0 && titled === clips.length, summary: clips.length ? `${titled}/${clips.length} titres` : 'Titre, description, hashtags' },
     ]
-  }, [video, moments.length, clips, transcriptionMode])
+  }, [video, moments, clips, transcriptionMode])
 
   if (videoQuery.isError) return <ErrorState error={videoQuery.error} onRetry={videoQuery.refetch} />
   if (videoQuery.isLoading)
@@ -238,15 +282,13 @@ export default function VideoDetail() {
         <VideoThumb video={video} className="w-full sm:w-48" />
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold leading-snug text-zinc-900">{video?.title || 'Nouvelle vidéo'}</h1>
+          {video?.source_url && <SourceLink url={video.source_url} />}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
             <StatusBadge status={status?.status || video?.status} />
             {video?.duration && <span className="soft-pill">{formatDuration(video.duration)}</span>}
             <span className="soft-pill">{video?.segments_count || 0} segments</span>
             <span className="soft-pill">{moments.length} moments</span>
             <span className="soft-pill">{clips.length} clips</span>
-            <a href={video?.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-zinc-900">
-              YouTube <ExternalLink size={11} />
-            </a>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
             {running ? (
@@ -350,6 +392,17 @@ export default function VideoDetail() {
                   disabled={running || runMutation.isPending}
                   onRun={() => runStep(step.key)}
                 >
+                  {step.key === 'analyze' && (moments.length > 0 || video?.downloads_path) && (
+                    <MomentPicker
+                      videoId={id}
+                      moments={moments}
+                      clipCount={options.clip_count}
+                      disabled={running}
+                      onPlay={playMoment}
+                      getCurrentTime={sourceUrl ? () => sourceRef.current?.currentTime ?? null : undefined}
+                      onCut={() => runStep('cut')}
+                    />
+                  )}
                   {step.key === 'transcribe' && (
                     <TranscriptionPanel
                       videoId={id}
@@ -394,7 +447,7 @@ export default function VideoDetail() {
           </section>
         </div>
 
-        {/* Colonne latérale : source + moments */}
+        {/* Colonne latérale : vidéo source */}
         <aside className="space-y-6">
           <section className="card overflow-hidden">
             <div className="card-header">
@@ -404,43 +457,6 @@ export default function VideoDetail() {
               <video ref={sourceRef} src={sourceUrl} controls preload="metadata" className="aspect-video w-full bg-black" />
             ) : (
               <p className="px-5 py-6 text-xs text-zinc-500">Disponible après le téléchargement.</p>
-            )}
-          </section>
-
-          <section className="card">
-            <div className="card-header">
-              <h2 className="card-title">Moments forts</h2>
-              <span className="text-xs text-zinc-400">{moments.length}</span>
-            </div>
-            {moments.length === 0 ? (
-              <p className="px-5 py-6 text-xs text-zinc-500">Lance l’étape « Analyse des moments ».</p>
-            ) : (
-              <ul className="max-h-[420px] divide-y divide-zinc-100 overflow-y-auto">
-                {moments.map((moment) => (
-                  <li key={moment.id}>
-                    <button
-                      className="w-full px-5 py-3 text-left hover:bg-zinc-50"
-                      onClick={() => {
-                        if (sourceRef.current) {
-                          sourceRef.current.currentTime = moment.start_time
-                          sourceRef.current.play().catch(() => {})
-                        }
-                      }}
-                      title="Lire ce passage"
-                    >
-                      <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                        <span className="tabular-nums">
-                          {formatDuration(moment.start_time)} – {formatDuration(moment.end_time)}
-                        </span>
-                        <span>score {Number(moment.score).toFixed(1)}</span>
-                      </div>
-                      <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-zinc-700" dir="auto">
-                        {moment.transcript_excerpt}
-                      </p>
-                    </button>
-                  </li>
-                ))}
-              </ul>
             )}
           </section>
         </aside>

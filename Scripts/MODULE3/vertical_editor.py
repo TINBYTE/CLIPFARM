@@ -4,8 +4,10 @@ Montage vertical 9:16 en conservant toute l'image.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 from config import (
@@ -102,6 +104,9 @@ def build_filter_complex(
     caption_text = str(edit_settings.get('caption_text') or '').strip()
     captions_file = edit_settings.get('captions_file')
     fontfile = edit_settings.get('fontfile') or r'C:\Windows\Fonts\arial.ttf'
+    # Deux niveaux d'échappement ffmpeg : guillemets + « \: ». Sans cela, le « : »
+    # de « C:\ » coupait l'option et tout titre incrusté échouait sous Windows.
+    fontfile_arg = _escape_filter_path(fontfile)
 
     def escape_drawtext(value: str) -> str:
         return (
@@ -175,7 +180,7 @@ def build_filter_complex(
         current = '[vsub]'
     elif caption_text:
         steps.append(
-            f"{current}drawtext=fontfile='{fontfile}':text='{escape_drawtext(caption_text)}':"
+            f"{current}drawtext=fontfile='{fontfile_arg}':text='{escape_drawtext(caption_text)}':"
             f"fontcolor=white:fontsize=42:box=1:boxcolor=black@0.6:boxborderw=14:"
             f"x=(w-text_w)/2:y=h-(text_h*2.3)[vsub]"
         )
@@ -188,8 +193,16 @@ def build_filter_complex(
             multiline = f":line_spacing={int(title_font_size * 0.2)}"
             if allow_text_align:
                 multiline += ':text_align=C'  # ffmpeg >= 6.1 : lignes centrées
+        # Texte passé par fichier (textfile) : les retours à la ligne et caractères
+        # spéciaux n'ont pas à être échappés dans le filtre (ffmpeg 7 sous Windows
+        # refuse un saut de ligne écrit directement dans text=...).
+        title_content = '\n'.join(title_lines)
+        title_dir = Path(tempfile.gettempdir()) / 'clipfarm'
+        title_dir.mkdir(exist_ok=True)
+        title_file = title_dir / f"title_{hashlib.sha1(title_content.encode('utf-8')).hexdigest()[:16]}.txt"
+        title_file.write_text(title_content, encoding='utf-8')
         steps.append(
-            f"{current}drawtext=fontfile='{fontfile}':text='{chr(10).join(escape_drawtext(l) for l in title_lines)}':"
+            f"{current}drawtext=fontfile='{fontfile_arg}':textfile='{_escape_filter_path(title_file)}':expansion=none:"
             f"fontcolor={title_color}:fontsize={title_font_size}:box=1:boxcolor={title_box_color}:boxborderw=18{multiline}:"
             f"x=(w-text_w)/2:y={max(16, title_position_y)},format=yuv420p[vout]"
         )

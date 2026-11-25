@@ -83,7 +83,7 @@ export function clipWindow(clip) {
   return { start: 0, duration: Number(meta.duration) || 0, fromSource: false }
 }
 
-export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mode = 'preview', titleText, maxHeight = 640 }) {
+export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mode = 'preview', titleText, captionsOffset = 0, onTimeChange, maxHeight = 640 }) {
   const frameRef = useRef(null)
   const fgRef = useRef(null)
   const bgRef = useRef(null)
@@ -122,6 +122,11 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
     if (video.readyState >= 1) seek()
     else video.addEventListener('loadedmetadata', seek, { once: true })
   }, [clip?.id, src, rangeStart])
+
+  // L'éditeur suit la position de lecture (transcription défilante).
+  useEffect(() => {
+    if (!showRendered) onTimeChange?.(time)
+  }, [time, showRendered, onTimeChange])
 
   useEffect(() => {
     if (fgRef.current) fgRef.current.playbackRate = showRendered ? 1 : speed
@@ -165,9 +170,11 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
   }, [togglePlay])
 
   const segments = clip?.segments || []
+  // Décalage > 0 : sous-titres plus tard (même calcul que _build_clip_ass_captions).
+  const offset = Number(captionsOffset) || 0
   const chunks = useMemo(
-    () => segments.flatMap((s) => captionChunks(s.text, Number(s.start), Number(s.end))),
-    [segments]
+    () => segments.flatMap((s) => captionChunks(s.text, Number(s.start) + offset, Number(s.end) + offset)),
+    [segments, offset]
   )
   const activeChunk = chunks.find((c) => time >= c.start && time < c.end)
   const captionText = activeChunk?.text || (playing ? '' : chunks.find((c) => c.end > rangeStart)?.text || clip?.ai_title || 'Sous-titre d’exemple')

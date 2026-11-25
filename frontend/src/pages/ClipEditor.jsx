@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Download, Loader2, Play, RotateCcw, Check, AlertTriangle, Clapperboard } from 'lucide-react'
-import { fetchVideo, fetchVideoClips, mediaUrl } from '../api/videos'
-import { applyClipEdits, downloadClipUrl, fetchClipEdit } from '../api/clips'
+import { ArrowLeft, Download, Loader2, Play, RotateCcw, Check, AlertTriangle, Clapperboard, Copy, FileText, FolderDown, Sparkles } from 'lucide-react'
+import { fetchVideo, fetchVideoClips, mediaUrl, updateCaptionsOffset } from '../api/videos'
+import { applyClipEdits, downloadClipUrl, videoScriptsUrl, fetchClipEdit, regenerateClipMetadata, updateClip } from '../api/clips'
 import ClipPreview, { clipWindow, wrapTitle } from '../components/ClipPreview'
 import StatusBadge from '../components/StatusBadge'
+import TranscriptSync from '../components/TranscriptSync'
+import { ClipFileName, DeployToggle } from '../components/ClipDeploy'
+import ClipScriptViewer from '../components/ClipScriptViewer'
 import { EmptyState, ErrorState, Spinner, formatDuration, useToast } from '../components/ui'
 import { cn } from '../lib/utils'
 
@@ -149,6 +152,132 @@ function ColorRow({ label, value, swatches, onChange, alpha = false }) {
   )
 }
 
+/* ------------------------------------------------------------------ Titre et hashtags du clip */
+
+const formatTags = (tags) =>
+  (Array.isArray(tags) ? tags : []).map((t) => (String(t).startsWith('#') ? String(t) : `#${t}`)).join(' ')
+
+const parseTags = (text) => {
+  const seen = new Set()
+  const result = []
+  for (const raw of (text || '').split(/[\s,;]+/)) {
+    const tag = raw.replace(/^#+/, '').trim()
+    if (!tag || seen.has(tag.toLowerCase())) continue
+    seen.add(tag.toLowerCase())
+    result.push(`#${tag}`)
+  }
+  return result
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function ClipPublishPanel({ clip, index, onSaved, notify, onOpenScript }) {
+  const serverTitle = clip.ai_title || ''
+  const serverTags = formatTags(clip.ai_hashtags)
+  const [title, setTitle] = useState(serverTitle)
+  const [tags, setTags] = useState(serverTags)
+  const [saving, setSaving] = useState(false)
+  const [regenerating, setRegenerating] = useState(false)
+
+  // Autre clip, ou valeurs changées côté serveur (regénération) : on recharge.
+  useEffect(() => {
+    setTitle(serverTitle)
+    setTags(serverTags)
+  }, [clip.id, serverTitle, serverTags])
+
+  const changed = title.trim() !== serverTitle || formatTags(parseTags(tags)) !== serverTags
+
+  const save = async () => {
+    setSaving(true)
+    try {
+      await updateClip(clip.id, { ai_title: title.trim().slice(0, 256), ai_hashtags: parseTags(tags) })
+      await onSaved()
+      notify('Titre et hashtags enregistrés.', 'success')
+    } catch (err) {
+      notify(err.response?.data?.error || 'Enregistrement impossible.', 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const regenerate = async () => {
+    setRegenerating(true)
+    try {
+      await regenerateClipMetadata(clip.id)
+      notify('Regénération lancée…', 'info')
+      // Tâche en arrière-plan : on relit les clips quelques secondes plus tard.
+      await wait(4000)
+      await onSaved()
+      await wait(6000)
+      await onSaved()
+    } catch (err) {
+      notify(err.response?.data?.error || 'Regénération impossible.', 'error')
+    } finally {
+      setRegenerating(false)
+    }
+  }
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText([title.trim(), parseTags(tags).join(' ')].filter(Boolean).join('\n\n'))
+      notify('Titre et hashtags copiés.', 'success')
+    } catch {
+      notify('Copie impossible.', 'error')
+    }
+  }
+
+  return (
+    <section className="border-b border-zinc-100 px-5 py-4">
+      <div className="flex items-center justify-between">
+        <h3 className="text-[13px] font-semibold text-zinc-900">Publication · clip {index + 1}</h3>
+        <div className="flex gap-1">
+          <button type="button" className="icon-button !h-7 !w-7" onClick={onOpenScript} aria-label="Voir le script" title="Voir le titre, les hashtags et le script">
+            <FileText size={13} />
+          </button>
+          <button type="button" className="icon-button !h-7 !w-7" onClick={copy} aria-label="Copier titre et hashtags" title="Copier titre et hashtags">
+            <Copy size={13} />
+          </button>
+          <button type="button" className="icon-button !h-7 !w-7" onClick={regenerate} disabled={regenerating} aria-label="Regénérer titre et hashtags" title="Regénérer avec l’IA">
+            {regenerating ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+          </button>
+        </div>
+      </div>
+      <div className="mt-3.5 space-y-3">
+        <label className="block">
+          <span className="mb-1.5 block text-xs text-zinc-600">Titre</span>
+          <textarea
+            className="input min-h-[60px] resize-y"
+            dir="auto"
+            rows={2}
+            maxLength={256}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Titre du clip"
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1.5 block text-xs text-zinc-600">Hashtags</span>
+          <textarea
+            className="input min-h-[52px] resize-y text-[12px]"
+            dir="auto"
+            rows={2}
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+            placeholder="#clip #shorts"
+          />
+        </label>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-zinc-400">{parseTags(tags).length} hashtag(s)</span>
+          <button type="button" className="action-button-secondary btn-sm" onClick={save} disabled={!changed || saving}>
+            {saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+            Enregistrer
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 /* ------------------------------------------------------------------ Liste des clips */
 
 function ClipListItem({ clip, index, active, selected, selectable, onSelect, onToggle }) {
@@ -193,6 +322,7 @@ function ClipListItem({ clip, index, active, selected, selectable, onSelect, onT
             ) : (
               <span>à rendre</span>
             )}
+            {clip.is_deployed && <span className="font-medium text-emerald-700">· déployé</span>}
           </div>
         </div>
       </div>
@@ -216,6 +346,10 @@ export default function ClipEditor() {
   const [previewMode, setPreviewMode] = useState('preview')
   const [submitting, setSubmitting] = useState(false)
   const [renderBatch, setRenderBatch] = useState(null) // { ids: [...], startedAt }
+  const [captionsOffset, setCaptionsOffset] = useState(0)
+  const [offsetLoaded, setOffsetLoaded] = useState(false)
+  const [previewTime, setPreviewTime] = useState(0)
+  const [scriptOpen, setScriptOpen] = useState(false)
 
   const videoQuery = useQuery({ queryKey: ['video', videoId], queryFn: () => fetchVideo(videoId) })
   const clipsQuery = useQuery({
@@ -247,6 +381,32 @@ export default function ClipEditor() {
       .then((edit) => setSettings(fromSavedEdit(edit, activeClip)))
       .catch(() => setSettings({ ...DEFAULTS }))
   }, [activeClip, loadedFor])
+
+  // Décalage de toute la transcription (le même sur toute la vidéo).
+  useEffect(() => {
+    if (!video || offsetLoaded) return
+    setCaptionsOffset(Number(video.captions_offset) || 0)
+    setOffsetLoaded(true)
+  }, [video, offsetLoaded])
+
+  const commitOffset = useCallback(
+    async (value) => {
+      try {
+        await updateCaptionsOffset(videoId, value)
+        // Les segments envoyés avec les clips suivent le décalage : on les relit.
+        queryClient.invalidateQueries({ queryKey: ['video', 'clips', videoId] })
+        queryClient.invalidateQueries({ queryKey: ['video', videoId] })
+      } catch (err) {
+        notify(err.response?.data?.error || 'Décalage non enregistré.', 'error')
+      }
+    },
+    [videoId, queryClient, notify]
+  )
+
+  const changeOffset = useCallback((value) => {
+    setCaptionsOffset(value)
+    setDirty(true)
+  }, [])
 
   const update = (patch) => {
     setSettings((s) => ({ ...s, ...patch }))
@@ -386,6 +546,19 @@ export default function ClipEditor() {
         )}
         {dirty && !renderBatch && <span className="hidden text-xs text-amber-600 sm:inline">Modifications non rendues</span>}
 
+        {activeClip && (
+          <button type="button" className="action-button-secondary btn-sm" onClick={() => setScriptOpen(true)} title="Voir le titre, les hashtags et le script de ce clip">
+            <FileText size={14} />
+            <span className="hidden sm:inline">Script</span>
+          </button>
+        )}
+        <a className="action-button-secondary btn-sm" href={videoScriptsUrl(videoId)} download title="Exporter les scripts de tous les clips (.zip de fichiers .txt)">
+          <FolderDown size={14} />
+          <span className="hidden sm:inline">Tous les scripts</span>
+        </a>
+
+        {activeClip && <DeployToggle clip={activeClip} />}
+
         {activeClip?.is_rendered && (
           <a className="action-button-secondary btn-sm" href={downloadClipUrl(activeClip.id)} download title="Télécharger ce clip">
             <Download size={14} />
@@ -393,6 +566,8 @@ export default function ClipEditor() {
           </a>
         )}
       </header>
+
+      {scriptOpen && activeClip && <ClipScriptViewer clipId={activeClip.id} onClose={() => setScriptOpen(false)} />}
 
       <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
         {/* Liste des clips */}
@@ -443,9 +618,11 @@ export default function ClipEditor() {
               </button>
             </div>
             {activeClip && <StatusBadge status={activeClip.status === 'rendering' ? 'rendering' : activeClip.is_rendered ? 'rendered' : 'cut'} size="sm" />}
+            {activeClip && <ClipFileName clip={activeClip} className="max-w-[16rem]" />}
           </div>
 
-          <div className="min-h-0 w-full flex-1">
+          <div className="flex min-h-0 w-full flex-1 justify-center gap-4">
+            <div className="min-h-0 min-w-0 flex-1">
             {activeClip && (
               <ClipPreview
                 clip={activeClip}
@@ -453,8 +630,24 @@ export default function ClipEditor() {
                 renderedUrl={mediaUrl(activeClip.video_url)}
                 settings={settings}
                 titleText={titleText}
+                captionsOffset={captionsOffset}
+                onTimeChange={setPreviewTime}
                 mode={effectiveMode}
                 maxHeight={720}
+              />
+            )}
+            </div>
+            {activeClip && effectiveMode === 'preview' && canPreviewSettings && (
+              <TranscriptSync
+                className="hidden w-72 shrink-0 md:flex"
+                segments={activeClip.segments || []}
+                time={previewTime}
+                offset={captionsOffset}
+                clipStart={win.start}
+                clipEnd={win.start + win.duration}
+                onChange={changeOffset}
+                onCommit={commitOffset}
+                onOpenScript={() => setScriptOpen(true)}
               />
             )}
           </div>
@@ -471,6 +664,16 @@ export default function ClipEditor() {
         {/* Réglages */}
         <aside className="flex min-h-0 shrink-0 flex-col border-t border-zinc-200 lg:w-[340px] lg:border-l lg:border-t-0">
           <div className="flex-1 overflow-y-auto">
+            {activeClip && (
+              <ClipPublishPanel
+                clip={activeClip}
+                index={activeIndex}
+                notify={notify}
+                onOpenScript={() => setScriptOpen(true)}
+                onSaved={() => queryClient.invalidateQueries({ queryKey: ['video', 'clips', videoId] })}
+              />
+            )}
+
             <div className="border-b border-zinc-100 px-5 py-4">
               <div className="mb-2 text-xs font-medium text-zinc-500">Style rapide</div>
               <div className="grid grid-cols-4 gap-1.5">

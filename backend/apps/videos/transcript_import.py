@@ -241,6 +241,11 @@ def _normalize(segments: list[dict], duration: float | None) -> list[dict]:
                 seg['end'] = min(duration, seg['start'] + max(2.0, len(seg['text']) / 15))
             else:
                 seg['end'] = seg['start'] + max(2.0, len(seg['text']) / 15)
+        elif next_start is not None and next_start > seg['start'] and seg['end'] > next_start:
+            # Blocs qui se chevauchent (ex. NoteGPT : un bloc toutes les ~32 s,
+            # chacun marqué ~66 s). Le texte d'un bloc s'arrête où commence le
+            # suivant : sans cette coupe, les sous-titres dérivent et se superposent.
+            seg['end'] = next_start
         seg['start'] = round(max(0.0, float(seg['start'])), 3)
         seg['end'] = round(max(seg['start'] + 0.2, float(seg['end'])), 3)
     return segments

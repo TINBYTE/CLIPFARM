@@ -13,6 +13,8 @@ const STATES = [
   { value: '', label: 'Tous' },
   { value: 'ready', label: 'Prêts' },
   { value: 'pending', label: 'À rendre' },
+  { value: 'to_deploy', label: 'À déployer' },
+  { value: 'deployed', label: 'Déployés' },
 ]
 
 /**
