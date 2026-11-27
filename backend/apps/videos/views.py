@@ -8,11 +8,12 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from pathlib import Path
 import logging
+from django.conf import settings
 import re
 import threading
 import shutil
 
-from .models import Video, Moment, Clip, ClipEdit
+from .models import Video, Moment, Clip, ClipEdit, Folder, SocialSource
 from .serializers import (
     VideoSerializer,
     MomentSerializer,
@@ -24,6 +25,7 @@ from .serializers import (
     ClipEditUpdateSerializer,
 )
 from .tasks import (
+    find_media_file,
     _clip_speed,
     clip_caption_cues,
     clip_source_window,
@@ -41,6 +43,7 @@ from .tasks import (
     get_video_duration,
     extract_audio_for_upload,
     TRANSCRIPT_IMPORT_REQUIRED_MESSAGE,
+    transcription_engine,
 )
 from .transcript_import import parse_transcript, TranscriptImportError, MAX_IMPORT_BYTES
 from rest_framework.parsers import JSONParser, MultiPartParser, FormParser
@@ -58,9 +61,23 @@ def _youtube_id(url):
 
 @method_decorator(csrf_exempt, name='dispatch')
 class VideoListCreateView(generics.ListCreateAPIView):
-    queryset = Video.objects.all().order_by('-created_at')
+    """Liste des vidéos. Filtres : ?folder=<id> (dossier), ?folder=root (hors dossier), ?q= (titre/URL, tous dossiers)."""
     serializer_class = VideoSerializer
     pagination_class = StandardPagination
+
+    def get_queryset(self):
+        from django.db.models import Q
+        qs = Video.objects.select_related('folder').order_by('-created_at')
+        params = self.request.query_params
+        q = (params.get('q') or '').strip()
+        if q:
+            return qs.filter(Q(title__icontains=q) | Q(source_url__icontains=q))
+        folder = params.get('folder')
+        if folder == 'root':
+            qs = qs.filter(folder__isnull=True)
+        elif folder:
+            qs = qs.filter(folder_id=folder)
+        return qs
 
     def create(self, request, *args, **kwargs):
         # A2-26 : une même vidéo YouTube partage ses dossiers sur le disque. Une
@@ -92,6 +109,55 @@ class VideoListCreateView(generics.ListCreateAPIView):
 
 
 @method_decorator(csrf_exempt, name='dispatch')
+class VideoTranscriptView(APIView):
+    """Détail de la transcription : origine, fichiers (chemins relatifs au projet) et segments."""
+
+    def get(self, request, pk):
+        from django.conf import settings as dj_settings
+        from .tasks import transcripts_dir_for
+        from .youtube_subs import list_tracks
+
+        video = get_object_or_404(Video, pk=pk)
+        meta = video.metadata or {}
+        project_root = Path(dj_settings.BASE_DIR).parent
+        media_root = Path(dj_settings.MEDIA_ROOT)
+
+        def describe(path):
+            path = Path(path)
+            try:
+                rel = path.resolve().relative_to(project_root.resolve()).as_posix()
+            except ValueError:
+                rel = str(path)
+            try:
+                url = f"{dj_settings.MEDIA_URL}{path.resolve().relative_to(media_root.resolve()).as_posix()}"
+            except ValueError:
+                url = None
+            return {'name': path.name, 'path': rel, 'url': url, 'size': path.stat().st_size if path.exists() else None}
+
+        files = []
+        if video.segments.exists():
+            folder = transcripts_dir_for(video)
+            files = [describe(folder / n) for n in ('transcript.txt', 'transcript.json', 'transcript.vtt') if (folder / n).exists()]
+        tracks = []
+        if video.downloads_path:
+            for t in list_tracks(video.downloads_path):
+                tracks.append({**describe(t['path']), 'lang': t['lang'], 'kind': t['kind']})
+
+        segments = list(video.segments.order_by('start').values('id', 'start', 'end', 'text'))
+        return Response({
+            'source': meta.get('transcript_source'),
+            'model': meta.get('transcript_model'),
+            'track': meta.get('transcript_track'),
+            'language': video.language or meta.get('language') or '',
+            'captions_offset': video.captions_offset,
+            'segments_count': len(segments),
+            'duration': segments[-1]['end'] if segments else 0,
+            'files': files,
+            'subtitle_tracks': tracks,
+            'segments': segments,
+        })
+
+
 class VideoCaptionsOffsetView(APIView):
     """Décalage de toute la transcription (s), appliqué à l'aperçu et aux rendus."""
 
@@ -111,9 +177,124 @@ class VideoCaptionsOffsetView(APIView):
         return Response({'captions_offset': video.captions_offset})
 
 
-class VideoDetailView(generics.RetrieveAPIView):
+class VideoDetailView(generics.RetrieveUpdateAPIView):
+    """Lecture d'une vidéo ; PATCH {"folder": id|null} pour la ranger dans un dossier."""
     queryset = Video.objects.all()
     serializer_class = VideoSerializer
+    http_method_names = ['get', 'patch', 'head', 'options']
+
+    def get_serializer_class(self):
+        if self.request.method == 'PATCH':
+            from .serializers import VideoFolderSerializer
+            return VideoFolderSerializer
+        return VideoSerializer
+
+    def update(self, request, *args, **kwargs):
+        kwargs['partial'] = True
+        super().update(request, *args, **kwargs)
+        return Response(VideoSerializer(self.get_object()).data)
+
+
+def _folders_with_counts():
+    from django.db.models import Count
+    return Folder.objects.select_related('parent').annotate(video_count=Count('videos')).order_by('name')
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class FolderListCreateView(APIView):
+    """GET : tous les dossiers (liste à plat, avec parent et chemin).
+    POST : {"name", "parent"} ou {"path": "kharraz/reels", "parent"?} (crée les dossiers manquants)."""
+
+    def get(self, request):
+        from .serializers import FolderSerializer
+        folders = _folders_with_counts()
+        data = FolderSerializer(folders, many=True).data
+        return Response(sorted(data, key=lambda f: f['path'].lower()))
+
+    def post(self, request):
+        from .serializers import FolderSerializer
+        parent_id = request.data.get('parent') or None
+        parent = get_object_or_404(Folder, pk=parent_id) if parent_id else None
+        raw = request.data.get('path') or request.data.get('name') or ''
+        names = [n.strip() for n in str(raw).replace('\\', '/').split('/') if n.strip()]
+        if not names:
+            return Response({'error': 'Nom de dossier requis.'}, status=status.HTTP_400_BAD_REQUEST)
+        if any(len(n) > 120 for n in names):
+            return Response({'error': 'Nom de dossier trop long (120 caractères max).'}, status=status.HTTP_400_BAD_REQUEST)
+        created = False
+        node = parent
+        for name in names:
+            existing = Folder.objects.filter(parent=node, name__iexact=name).first()
+            if existing is None:
+                existing = Folder.objects.create(parent=node, name=name)
+                created = True
+            node = existing
+        folder = _folders_with_counts().get(pk=node.pk)
+        return Response(FolderSerializer(folder).data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class FolderDetailView(APIView):
+    """PATCH : renommer / déplacer. DELETE : supprime le dossier ; ses vidéos et sous-dossiers
+    remontent dans le dossier parent (aucune vidéo n'est supprimée)."""
+
+    def patch(self, request, pk):
+        from .serializers import FolderSerializer
+        folder = get_object_or_404(Folder, pk=pk)
+        serializer = FolderSerializer(folder, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(FolderSerializer(_folders_with_counts().get(pk=pk)).data)
+
+    def delete(self, request, pk):
+        from django.db import transaction
+        folder = get_object_or_404(Folder, pk=pk)
+        with transaction.atomic():
+            Video.objects.filter(folder=folder).update(folder=folder.parent)
+            for child in folder.children.all():
+                name = child.name
+                while Folder.objects.filter(parent=folder.parent, name__iexact=name).exists():
+                    name = f'{name} (2)'
+                child.name, child.parent = name, folder.parent
+                child.save(update_fields=['name', 'parent'])
+            folder.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class FolderClipsZipView(APIView):
+    """Tous les clips rendus des vidéos d'un dossier (et de ses sous-dossiers), en .zip."""
+
+    def get(self, request, pk):
+        import tempfile
+        import zipfile
+        from django.utils.text import slugify
+        folder = get_object_or_404(Folder, pk=pk)
+        root_path = folder.path
+        videos = Video.objects.filter(folder_id__in=folder.descendant_ids()).select_related('folder')
+        tmp = tempfile.TemporaryFile()
+        count = 0
+        with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_STORED, allowZip64=True) as archive:
+            for video in videos:
+                sub = video.folder.path[len(root_path):].strip('/') if video.folder_id else ''
+                video_dir = slugify(video.title or '', allow_unicode=True)[:60] or (video.video_id or str(video.pk))
+                for clip in video.clips.order_by('id'):
+                    path = Path(clip.file_path) if clip.file_path else None
+                    rendered = bool(clip.rendered_at) or '/rendered/' in (clip.file_path or '').replace('\\', '/')
+                    if not (path and rendered and path.exists()):
+                        continue
+                    name = slugify(clip.ai_title or '', allow_unicode=True)[:60]
+                    filename = f'{name}-{clip.pk}{path.suffix}' if name else path.name
+                    arcname = '/'.join(p for p in (sub, video_dir, filename) if p)
+                    archive.write(path, arcname)
+                    count += 1
+        if not count:
+            tmp.close()
+            return Response({'error': 'Aucun clip rendu dans ce dossier.'}, status=status.HTTP_404_NOT_FOUND)
+        tmp.seek(0)
+        label = slugify(root_path.replace('/', '-'), allow_unicode=True)[:80] or f'dossier-{folder.pk}'
+        response = FileResponse(tmp, content_type='application/zip')
+        response['Content-Disposition'] = _attachment_header(f'clips-{label}.zip', f'clips-dossier-{folder.pk}.zip')
+        return response
 
 
 STEP_PROGRESS = {
@@ -207,7 +388,7 @@ def _run_video_step(video, step, options):
             video.metadata['transcribe_error'] = TRANSCRIPT_IMPORT_REQUIRED_MESSAGE
             video.save(update_fields=['status', 'metadata', 'updated_at'])
             return {'error': TRANSCRIPT_IMPORT_REQUIRED_MESSAGE}
-        return transcribe_video_task.apply(args=(str(video.pk), options.get('model_size', 'darija'))).result
+        return transcribe_video_task.apply(args=(str(video.pk), transcription_engine(options))).result
     if step == 'analyze':
         return analyze_moments_task.apply(
             args=(str(video.pk), int(options.get('window_size', 5)), int(options.get('top_k', 5)))
@@ -884,7 +1065,7 @@ class ClipEditBatchUpdateView(APIView):
         settings_data = dict(settings_data or {})
         title_from_ai = bool(settings_data.pop('title_from_ai', False))
         render_mode = settings_data.pop('render_mode', None)
-        if render_mode not in ('blur', 'bars'):
+        if render_mode not in ('blur', 'bars', 'crop', 'original'):
             render_mode = 'blur'
 
         for clip in clips:
@@ -1107,3 +1288,268 @@ class VideoTranscriptionAudioView(APIView):
             return Response({'error': str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         safe_name = ''.join(c for c in (video.video_id or str(video.pk)) if c.isalnum() or c in '-_') or 'audio'
         return FileResponse(audio_path.open('rb'), as_attachment=True, filename=f'{safe_name}_audio.mp3', content_type='audio/mpeg')
+
+
+logger = logging.getLogger(__name__)
+
+# --------------------------------------------------------------------------- comptes Instagram
+
+def _source_payload(source):
+    from .instagram_sync import cookies_status  # noqa: F401  (import léger, garde la cohérence)
+    return {
+        'id': source.pk,
+        'platform': source.platform,
+        'url': source.url,
+        'username': source.username,
+        'folder': source.folder_id,
+        'folder_path': source.folder.path if source.folder_id else '',
+        'status': source.status,
+        'message': source.message,
+        'last_synced_at': source.last_synced_at,
+        'videos_count': source.videos_count(),
+        'created_at': source.created_at,
+    }
+
+
+def _start_sync(source, limit=None):
+    from .instagram_sync import sync_source
+
+    def run():
+        try:
+            sync_source(source.pk, limit=limit)
+        except Exception as exc:  # jamais de statut « syncing » bloqué
+            logger.exception('Synchronisation Instagram %s échouée', source.username)
+            SocialSource.objects.filter(pk=source.pk).update(status='error', message=str(exc)[:500])
+
+    SocialSource.objects.filter(pk=source.pk).update(status='syncing', message='Démarrage…')
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _resolve_source_folder(data, username):
+    """Dossier choisi, sinon « instagram/<compte> » créé au besoin."""
+    folder_id = data.get('folder')
+    if folder_id:
+        return get_object_or_404(Folder, pk=folder_id)
+    node = None
+    for name in ('instagram', username):
+        node = Folder.objects.filter(parent=node, name__iexact=name).first() or Folder.objects.create(parent=node, name=name)
+    return node
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class SourceListCreateView(APIView):
+    """GET : comptes suivis. POST {"url", "folder"?, "sync"?} : ajoute un profil (et lance la synchro)."""
+
+    def get(self, request):
+        return Response([_source_payload(s) for s in SocialSource.objects.select_related('folder')])
+
+    def post(self, request):
+        from .instagram_sync import parse_instagram_profile
+        try:
+            username = parse_instagram_profile(request.data.get('url', ''))
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        existing = SocialSource.objects.filter(platform='instagram', username=username).first()
+        if existing:
+            return Response({**_source_payload(existing), 'already_exists': True}, status=status.HTTP_200_OK)
+        source = SocialSource.objects.create(
+            platform='instagram',
+            url=f'https://www.instagram.com/{username}/',
+            username=username,
+            folder=_resolve_source_folder(request.data, username),
+        )
+        if request.data.get('sync', True):
+            _start_sync(source)
+        source.refresh_from_db()
+        return Response(_source_payload(source), status=status.HTTP_201_CREATED)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class SourceDetailView(APIView):
+    """PATCH {"url"?, "folder"?} : changer le lien du compte ou son dossier. DELETE : retire le compte (vidéos conservées)."""
+
+    def patch(self, request, pk):
+        from .instagram_sync import parse_instagram_profile
+        source = get_object_or_404(SocialSource, pk=pk)
+        if source.status == 'syncing':
+            return Response({'error': 'Synchronisation en cours : réessaie quand elle sera terminée.'}, status=status.HTTP_409_CONFLICT)
+        if 'url' in request.data:
+            try:
+                username = parse_instagram_profile(request.data.get('url', ''))
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            if SocialSource.objects.filter(platform=source.platform, username=username).exclude(pk=pk).exists():
+                return Response({'error': 'Ce compte est déjà suivi.'}, status=status.HTTP_400_BAD_REQUEST)
+            if username != source.username:
+                source.username = username
+                source.url = f'https://www.instagram.com/{username}/'
+                source.last_synced_at = None
+                source.message = ''
+                # Nouvelle archive : le nouveau compte repart de zéro.
+                archive = Path(settings.MEDIA_ROOT) / 'sources' / f'instagram-{source.pk}.sqlite3'
+                archive.unlink(missing_ok=True)
+        if 'folder' in request.data:
+            folder_id = request.data.get('folder')
+            source.folder = get_object_or_404(Folder, pk=folder_id) if folder_id else None
+        source.save()
+        return Response(_source_payload(source))
+
+    def delete(self, request, pk):
+        source = get_object_or_404(SocialSource, pk=pk)
+        (Path(settings.MEDIA_ROOT) / 'sources' / f'instagram-{source.pk}.sqlite3').unlink(missing_ok=True)
+        source.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class SourceSyncView(APIView):
+    """POST : télécharge les nouvelles vidéos du compte ({"limit": n} pour un essai)."""
+
+    def post(self, request, pk):
+        source = get_object_or_404(SocialSource, pk=pk)
+        if source.status == 'syncing':
+            return Response({'error': 'Synchronisation déjà en cours.'}, status=status.HTTP_409_CONFLICT)
+        limit = request.data.get('limit')
+        _start_sync(source, limit=int(limit) if limit else None)
+        source.refresh_from_db()
+        return Response(_source_payload(source), status=status.HTTP_202_ACCEPTED)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class InstagramCookiesView(APIView):
+    """GET : état de la session Instagram. POST : fichier cookies.txt (seules les lignes .instagram.com sont gardées)."""
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def get(self, request):
+        from .instagram_sync import cookies_status
+        return Response(cookies_status())
+
+    def post(self, request):
+        from .instagram_sync import cookies_status, save_instagram_cookies
+        upload = request.FILES.get('file')
+        content = upload.read().decode('utf-8', errors='replace') if upload else request.data.get('content', '')
+        try:
+            kept = save_instagram_cookies(content)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({**cookies_status(), 'kept': kept})
+
+
+# --------------------------------------------------------------------------- éditeur : médias, découpe, vidéo entière
+
+@method_decorator(csrf_exempt, name='dispatch')
+class ClipAssetsView(APIView):
+    """GET ?kind=music|images : bibliothèque. POST (multipart file, kind) : importer un média."""
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get(self, request):
+        from .clip_assets import list_assets
+        return Response(list_assets(request.query_params.get('kind') or 'music'))
+
+    def post(self, request):
+        from .clip_assets import save_asset
+        upload = request.FILES.get('file')
+        if not upload:
+            return Response({'error': 'Aucun fichier.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            return Response(save_asset(request.data.get('kind') or 'music', upload), status=status.HTTP_201_CREATED)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _source_duration(clip):
+    meta = clip.metadata or {}
+    video_meta = clip.video.metadata or {}
+    for value in (video_meta.get('duration'), meta.get('source_duration')):
+        try:
+            if value:
+                return float(value)
+        except (TypeError, ValueError):
+            pass
+    source = meta.get('source_file') or find_media_file(clip.video.downloads_path)
+    if source:
+        try:
+            from .tasks import probe_media, resolve_ffmpeg_binary
+            return float(probe_media(source, resolve_ffmpeg_binary()).get('duration') or 0) or None
+        except Exception:
+            return None
+    return None
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class ClipWindowView(APIView):
+    """PATCH {"start", "end"} (secondes dans la vidéo source) : raccourcir ou allonger un clip."""
+
+    def patch(self, request, pk):
+        clip = get_object_or_404(Clip.objects.select_related('video'), pk=pk)
+        meta = dict(clip.metadata or {})
+        if meta.get('start_offset') is None:
+            return Response({'error': 'Ce clip ancien ne connaît pas sa position dans la vidéo source.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            start = float(request.data.get('start'))
+            end = float(request.data.get('end'))
+        except (TypeError, ValueError):
+            return Response({'error': 'Début et fin doivent être des nombres de secondes.'}, status=status.HTTP_400_BAD_REQUEST)
+        total = _source_duration(clip)
+        start = max(0.0, start)
+        if total:
+            end = min(end, total)
+        if end - start < 1:
+            return Response({'error': 'Un clip doit durer au moins 1 seconde.'}, status=status.HTTP_400_BAD_REQUEST)
+        if end - start > 900:
+            return Response({'error': 'Un clip ne peut pas dépasser 15 minutes.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not meta.get('source_file'):
+            source = find_media_file(clip.video.downloads_path)
+            if source:
+                meta['source_file'] = str(source)
+        speed = float(meta.get('clip_speed') or 1.0) or 1.0
+        meta.update(start_offset=round(start, 3), cut_duration=round(end - start, 3), duration=round((end - start) / speed, 3))
+        if total:
+            meta['source_duration'] = total
+        clip.metadata = meta
+        clip.save(update_fields=['metadata'])
+        return Response(ClipSerializer(clip).data)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class VideoWholeClipView(APIView):
+    """POST : un clip = la vidéo entière (vidéos déjà verticales : TikTok, Reels, Shorts, Snap…).
+
+    Pas d'analyse ni de découpe : on passe directement à l'habillage dans l'éditeur.
+    """
+
+    def post(self, request, pk):
+        video = get_object_or_404(Video, pk=pk)
+        source = find_media_file(video.downloads_path) if video.downloads_path else None
+        if not source:
+            return Response({'error': 'Télécharge d’abord la vidéo.'}, status=status.HTTP_400_BAD_REQUEST)
+        existing = video.clips.filter(metadata__whole_video=True).first()
+        if existing:
+            return Response({**ClipSerializer(existing).data, 'already_exists': True})
+        try:
+            from .tasks import probe_media, resolve_ffmpeg_binary
+            info = probe_media(source, resolve_ffmpeg_binary())
+        except Exception:
+            info = {}
+        duration = float(info.get('duration') or (video.metadata or {}).get('duration') or 0)
+        if duration <= 0:
+            return Response({'error': 'Durée de la vidéo illisible.'}, status=status.HTTP_400_BAD_REQUEST)
+        width, height = info.get('width'), info.get('height')
+        clip = Clip.objects.create(
+            video=video,
+            file_path=str(source),
+            status='cut',
+            ai_title=(video.title or '')[:256],
+            metadata={
+                'whole_video': True,
+                'start_offset': 0.0,
+                'cut_duration': round(duration, 3),
+                'duration': round(duration, 3),
+                'source_file': str(source),
+                'source_duration': duration,
+                'source_width': width,
+                'source_height': height,
+                'vertical': bool(width and height and height > width),
+            },
+        )
+        return Response(ClipSerializer(clip).data, status=status.HTTP_201_CREATED)

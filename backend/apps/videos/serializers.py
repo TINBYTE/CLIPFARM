@@ -1,7 +1,44 @@
 from pathlib import Path
 from rest_framework import serializers
 from django.conf import settings
-from .models import Video, Moment, Clip, ClipEdit
+from .models import Video, Moment, Clip, ClipEdit, Folder
+
+
+class VideoFolderSerializer(serializers.ModelSerializer):
+    """Seul champ modifiable d'une vidéo depuis la bibliothèque : son dossier."""
+    folder = serializers.PrimaryKeyRelatedField(queryset=Folder.objects.all(), allow_null=True)
+
+    class Meta:
+        model = Video
+        fields = ('folder',)
+
+
+class FolderSerializer(serializers.ModelSerializer):
+    path = serializers.CharField(read_only=True)
+    video_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = Folder
+        fields = ('id', 'name', 'parent', 'path', 'video_count', 'created_at')
+        read_only_fields = ('id', 'created_at')
+
+    def validate_name(self, value):
+        value = (value or '').strip()
+        if not value or '/' in value:
+            raise serializers.ValidationError('Nom de dossier vide ou contenant « / ».')
+        return value
+
+    def validate(self, attrs):
+        parent = attrs.get('parent', getattr(self.instance, 'parent', None))
+        if self.instance is not None and parent is not None and parent.pk in self.instance.descendant_ids():
+            raise serializers.ValidationError({'parent': 'Un dossier ne peut pas être déplacé dans lui-même.'})
+        name = attrs.get('name', getattr(self.instance, 'name', None))
+        clash = Folder.objects.filter(parent=parent, name__iexact=name)
+        if self.instance is not None:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise serializers.ValidationError({'name': 'Un dossier porte déjà ce nom ici.'})
+        return attrs
 
 
 class VideoSerializer(serializers.ModelSerializer):
@@ -11,6 +48,8 @@ class VideoSerializer(serializers.ModelSerializer):
     video_url = serializers.SerializerMethodField()
     thumbnail = serializers.SerializerMethodField()
     duration = serializers.SerializerMethodField()
+    folder = serializers.PrimaryKeyRelatedField(queryset=Folder.objects.all(), allow_null=True, required=False)
+    folder_path = serializers.SerializerMethodField()
 
     # Clés volumineuses de yt-dlp (formats, miniatures, sous-titres...) : jamais
     # utilisées par l'interface, elles faisaient ~9 600 lignes par réponse.
@@ -27,7 +66,7 @@ class VideoSerializer(serializers.ModelSerializer):
             'downloads_path', 'metadata', 'created_at', 'updated_at',
             'is_playlist', 'playlist_size', 'progress_percentage', 'downloaded_count',
             'celery_task_id', 'language', 'moments_count', 'clips_count', 'segments_count',
-            'video_url', 'thumbnail', 'duration', 'captions_offset',
+            'video_url', 'thumbnail', 'duration', 'captions_offset', 'folder', 'folder_path',
         ]
         read_only_fields = [
             'id', 'title', 'video_id', 'status', 'downloads_path', 'metadata',
@@ -57,6 +96,9 @@ class VideoSerializer(serializers.ModelSerializer):
         except Exception:
             return None
         return None
+
+    def get_folder_path(self, obj):
+        return obj.folder.path if obj.folder_id else ''
 
     def get_thumbnail(self, obj):
         meta = obj.metadata or {}
@@ -280,6 +322,7 @@ class ClipEditSerializer(serializers.ModelSerializer):
             'speed_factor': obj.speed_factor,
             'mirror_enabled': obj.mirror_enabled,
             'mirror_direction': obj.mirror_direction,
+            'extras': obj.extras or {},
         }
 
 

@@ -4,6 +4,61 @@ from django.db import models
 from django.utils import timezone
 
 
+class Folder(models.Model):
+    """Dossier de vidéos, imbricable (ex. kharraz / reels)."""
+    id = models.BigAutoField(primary_key=True)
+    name = models.CharField(max_length=120)
+    parent = models.ForeignKey('self', related_name='children', on_delete=models.CASCADE, null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['name']
+        constraints = [models.UniqueConstraint(fields=['parent', 'name'], name='unique_folder_name_per_parent')]
+
+    def __str__(self):
+        return self.path
+
+    @property
+    def path(self):
+        parts, node, seen = [], self, set()
+        while node is not None and node.pk not in seen:
+            seen.add(node.pk)
+            parts.append(node.name)
+            node = node.parent
+        return '/'.join(reversed(parts))
+
+    def descendant_ids(self):
+        """Ce dossier et tous ses sous-dossiers."""
+        ids, frontier = [self.pk], [self.pk]
+        while frontier:
+            frontier = list(Folder.objects.filter(parent_id__in=frontier).values_list('pk', flat=True))
+            ids.extend(frontier)
+        return ids
+
+
+class SocialSource(models.Model):
+    """Profil Instagram synchronisé : ses nouvelles vidéos arrivent dans « folder »."""
+    id = models.BigAutoField(primary_key=True)
+    platform = models.CharField(max_length=20, default='instagram')
+    url = models.URLField(max_length=1024)
+    username = models.CharField(max_length=64)
+    folder = models.ForeignKey('Folder', related_name='sources', on_delete=models.SET_NULL, null=True, blank=True)
+    status = models.CharField(max_length=16, default='idle')  # idle | syncing | error
+    message = models.CharField(max_length=500, blank=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['username']
+
+    def __str__(self):
+        return f'{self.platform}:{self.username}'
+
+    def videos_count(self):
+        return Video.objects.filter(platform=self.platform, metadata__instagram__username=self.username).count()
+
+
 class Video(models.Model):
     STATUS_CHOICES = [
         ('pending', 'Pending'),
@@ -20,6 +75,7 @@ class Video(models.Model):
     title = models.CharField(max_length=1024, blank=True)
     video_id = models.CharField(max_length=255, blank=True)
     platform = models.CharField(max_length=50, blank=True)
+    folder = models.ForeignKey(Folder, related_name='videos', on_delete=models.SET_NULL, null=True, blank=True)
     language = models.CharField(max_length=10, blank=True)
     status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='pending')
     metadata = models.JSONField(null=True, blank=True)
@@ -165,6 +221,10 @@ class ClipEdit(models.Model):
     mirror_enabled = models.BooleanField(default=False)
     mirror_direction = models.CharField(max_length=20, default='horizontal')
     
+    # Réglages avancés de l'éditeur : format de sortie, musique, images/emojis/textes,
+    # effets (barre de progression, zoom, fondus, volume). Cf. clip_assets.render_settings.
+    extras = models.JSONField(default=dict, blank=True)
+
     # Render status
     render_status = models.CharField(max_length=20, default='idle')  # idle, rendering, done
     rendered_file = models.CharField(max_length=2048, blank=True)
@@ -208,6 +268,7 @@ class ClipEdit(models.Model):
             'mirror_enabled': self.mirror_enabled,
             'mirror_direction': self.mirror_direction,
             'render_status': self.render_status,
+            'extras': self.extras or {},
             'rendered_file': self.rendered_file,
             'rendered_file_url': f'/media/{self.rendered_file}' if self.rendered_file else None,
         }

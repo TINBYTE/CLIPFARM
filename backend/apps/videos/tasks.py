@@ -50,6 +50,8 @@ import redis
 MODULE3_DIR = Path(__file__).resolve().parent.parent.parent.parent / 'Scripts' / 'MODULE3'
 VERTICAL_EDITOR_AVAILABLE = False
 render_vertical_clip = None
+probe_media = None
+output_dimensions = None
 if MODULE3_DIR.exists():
     try:
         import importlib.util
@@ -79,6 +81,8 @@ if MODULE3_DIR.exists():
             del sys.modules['config']
 
         render_vertical_clip = module3_ve.render_vertical_clip
+        probe_media = module3_ve.probe_media
+        output_dimensions = module3_ve.output_dimensions
         VERTICAL_EDITOR_AVAILABLE = True
         logger.info('MODULE3 vertical_editor loaded from %s', MODULE3_DIR)
     except Exception as exc:
@@ -283,7 +287,7 @@ def download_video_task(self, video_pk):
 
         download_opts = build_ydl_options(
             outtmpl=str(dest_dir / '%(title)s_%(id)s.%(ext)s'),
-            allow_subtitles=True,
+            allow_subtitles=False,
         )
         download_opts['noplaylist'] = True
 
@@ -301,6 +305,9 @@ def download_video_task(self, video_pk):
                 retry_ydl.download([video.source_url])
             info = dict(info)
             info['subtitle_download_error'] = str(subtitle_exc)
+
+        info = dict(info)
+        attach_youtube_subtitles(video.source_url, dest_dir, info)
 
         # write metadata.json
         meta_file = dest_dir / 'metadata.json'
@@ -384,7 +391,7 @@ def download_video_or_playlist_task(self, video_pk, is_playlist=False):
 
             ydl_opts = build_ydl_options(
                 outtmpl=str(dest_dir / '%(title)s_%(id)s.%(ext)s'),
-                allow_subtitles=True,
+                allow_subtitles=False,
             )
             ydl_opts['noplaylist'] = True
 
@@ -425,6 +432,8 @@ def download_video_or_playlist_task(self, video_pk, is_playlist=False):
                     retry_ydl.add_progress_hook(progress_hook)
                     retry_ydl.download([source_entry_url])
                 entry_metadata['subtitle_download_error'] = str(subtitle_exc)
+
+            attach_youtube_subtitles(source_entry_url, dest_dir, entry_metadata)
 
             # Write metadata
             meta_file = dest_dir / 'metadata.json'
@@ -474,6 +483,44 @@ def download_video_or_playlist_task(self, video_pk, is_playlist=False):
 
 
 DARIJA_MODEL_KEY = 'darija'
+YOUTUBE_ENGINE_KEY = 'youtube'
+
+
+def transcription_engine(options):
+    """Moteur de l'étape Transcription : 'youtube' (sous-titres YouTube) ou un modèle Whisper."""
+    if (options or {}).get('transcription_mode') == YOUTUBE_ENGINE_KEY:
+        return YOUTUBE_ENGINE_KEY
+    return (options or {}).get('model_size') or DARIJA_MODEL_KEY
+
+
+def attach_youtube_subtitles(url, dest_dir, info):
+    """Télécharge les pistes utiles (originale, manuelles, ar/fr/en) et les note dans info."""
+    from .youtube_subs import download_subtitles
+    try:
+        tracks, errors = download_subtitles(url, dest_dir, info)
+    except Exception as exc:
+        logger.warning('Sous-titres YouTube impossibles pour %s : %s', url, exc)
+        info['subtitle_download_error'] = str(exc)
+        return
+    info['subtitle_tracks'] = [{'lang': t['lang'], 'kind': t['kind']} for t in tracks]
+    if errors:
+        info['subtitle_download_error'] = '; '.join(errors)[:2000]
+
+
+def load_youtube_transcript(video, dest_dir):
+    """(piste, segments) depuis la transcription YouTube dans la langue parlée ; télécharge si besoin."""
+    from .youtube_subs import best_transcript_track, download_subtitles, list_tracks, track_to_segments
+    if video.platform and video.platform != 'youtube' and 'youtu' not in (video.source_url or ''):
+        return None, []  # Instagram & co. : pas de sous-titres YouTube -> Whisper darija
+    spoken = (video.metadata or {}).get('language') or video.language or 'ar'
+    tracks = list_tracks(dest_dir)
+    if not best_transcript_track(tracks, spoken):
+        url = f'https://www.youtube.com/watch?v={video.video_id}' if video.video_id else video.source_url
+        tracks, _ = download_subtitles(url, dest_dir)
+    track = best_transcript_track(tracks, spoken)
+    if not track:
+        return None, []
+    return track, track_to_segments(track['path'])
 
 
 def resolve_whisper_model(model_size):
@@ -536,17 +583,21 @@ def transcribe_video_task(self, video_pk, model_size='darija'):
         if check_cancel_requested(video, 'transcribe'):
             return {'status': 'cancelled'}
         segments = []
-        vtt_files = list(dest_dir.glob('*.vtt'))
-        # Whisper d'abord : les sous-titres automatiques YouTube en darija sont peu fiables
-        # (mots tronqués, décalages) ; ils ne servent plus qu'en dernier recours.
-        use_vtt = bool(vtt_files and WEBVTT_AVAILABLE) and (
-            not FASTER_WHISPER_AVAILABLE or os.environ.get('TRANSCRIBE_PREFER_YOUTUBE_SUBS') == '1'
-        )
-        if use_vtt:
-            for v in webvtt.read(str(vtt_files[0])):
-                if check_cancel_requested(video, 'transcribe'):
-                    return {'status': 'cancelled'}
-                segments.append({'start': float(v.start_in_seconds), 'end': float(v.end_in_seconds), 'text': v.text})
+        source, extra = 'whisper', {'transcript_model': model_size}
+        if model_size == YOUTUBE_ENGINE_KEY:
+            # Transcription automatique de YouTube dans la langue parlée (piste « -orig »),
+            # jamais une traduction. Instantané ; repli sur Whisper darija si absente.
+            track, segments = load_youtube_transcript(video, dest_dir)
+            if segments:
+                source = 'youtube'
+                extra = {'transcript_model': 'youtube', 'transcript_track': f"{track['kind']}:{track['lang']}"}
+                logger.info('Transcription %s : sous-titres YouTube %s (%s segments)', video_pk, extra['transcript_track'], len(segments))
+            else:
+                logger.warning('Transcription %s : aucun sous-titre YouTube dans la langue parlée, repli sur Whisper darija', video_pk)
+                model_size = DARIJA_MODEL_KEY
+                extra = {'transcript_model': model_size, 'youtube_fallback': True}
+        if segments:
+            pass
         elif FASTER_WHISPER_AVAILABLE:
             from .transcript_cleanup import clean_whisper_segment
             model_name = resolve_whisper_model(model_size)
@@ -640,10 +691,7 @@ def transcribe_video_task(self, video_pk, model_size='darija'):
         else:
             raise RuntimeError('faster-whisper not available and no .vtt to parse')
 
-        save_transcript_segments(
-            video, segments, source='youtube-vtt' if use_vtt else 'whisper',
-            extra_metadata=None if use_vtt else {'transcript_model': model_size},
-        )
+        save_transcript_segments(video, segments, source=source, extra_metadata=extra)
 
         logger.info('[Pipeline] Step 2/5 — Transcription finished for video %s (%s segments)', video_pk, len(segments))
         return {'status': 'transcribed', 'segments': len(segments)}
@@ -900,7 +948,20 @@ def clip_script_text(clip, number: int | None = None) -> str:
     return '\n'.join(lines) + '\n'
 
 
-def _build_clip_ass_captions(clip, edit_settings: dict) -> str | None:
+def _clip_output_size(clip, clip_edit):
+    """Taille de sortie du rendu (pour caler les sous-titres ASS au pixel près)."""
+    from .clip_assets import render_settings
+    advanced, _, _ = render_settings(getattr(clip_edit, 'extras', None))
+    if advanced.get('fit') == 'original':
+        try:
+            source = (clip.metadata or {}).get('source_file') or find_media_file(clip.video.downloads_path) or clip.file_path
+            return output_dimensions(advanced, probe_media(source, resolve_ffmpeg_binary()))
+        except Exception:
+            return (1080, 1920)
+    return (advanced.get('output_width') or 1080, advanced.get('output_height') or 1920)
+
+
+def _build_clip_ass_captions(clip, edit_settings: dict, output_size=(1080, 1920)) -> str | None:
     speed = _clip_speed(edit_settings)
     start_offset, end_offset = clip_source_window(clip)
 
@@ -929,8 +990,8 @@ def _build_clip_ass_captions(clip, edit_settings: dict) -> str | None:
     lines = [
         '[Script Info]',
         'ScriptType: v4.00+',
-        'PlayResX: 1080',
-        'PlayResY: 1920',
+        f'PlayResX: {int(output_size[0])}',
+        f'PlayResY: {int(output_size[1])}',
         '[V4+ Styles]',
         'Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding',
         style_line,
@@ -1217,17 +1278,26 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
             edit_settings['fontfile'] = r'C:\Windows\Fonts\arial.ttf'
             captions_file = None
             if clip_edit.captions_enabled:
-                captions_file = _build_clip_ass_captions(clip, edit_settings)
+                captions_file = _build_clip_ass_captions(clip, edit_settings, _clip_output_size(clip, clip_edit))
             else:
                 edit_settings['caption_text'] = ''
             if captions_file:
                 edit_settings['captions_file'] = captions_file
+            edit_settings.pop('extras', None)
             # Override parameters with ClipEdit settings if enabled
             if clip_edit.speed_enabled:
                 speed = clip_edit.speed_factor
             if clip_edit.music_enabled and clip_edit.music_path:
                 music_path = clip_edit.music_path
                 music_volume = clip_edit.music_volume
+            # Éditeur avancé : format, cadrage, musique, images/emojis/textes, effets.
+            from .clip_assets import render_settings
+            advanced, extra_music, extra_volume = render_settings(clip_edit.extras)
+            edit_settings.update(advanced)
+            if advanced.get('fit'):
+                mode = advanced['fit']
+            if extra_music:
+                music_path, music_volume = extra_music, extra_volume
 
             clip.metadata = clip_metadata
             clip.metadata['clip_edit'] = edit_settings
@@ -1533,7 +1603,7 @@ def full_pipeline_task(self, video_pk, options=None):
     if not broker_is_available():
         steps = [] if already_downloaded(video) else [(download_video_task, (video_pk,))]
         if not has_segments:
-            steps.append((transcribe_video_task, (video_pk, options.get('model_size', 'darija'))))
+            steps.append((transcribe_video_task, (video_pk, transcription_engine(options))))
         steps += [
             (analyze_moments_task, (video_pk, options.get('window_size', 5), options.get('top_k', 5))),
             (cut_clips_task, (video_pk, options.get('clip_count', 5), options.get('clip_duration', 30), options.get('speed', 1.0))),
@@ -1556,7 +1626,7 @@ def full_pipeline_task(self, video_pk, options=None):
     # build chain: download -> transcribe -> analyze -> cut -> schedule render+metadata
     ch = chain(
         download_video_task.s(video_pk),
-        transcribe_video_task.si(video_pk, options.get('model_size', 'darija')),
+        transcribe_video_task.si(video_pk, transcription_engine(options)),
         analyze_moments_task.si(video_pk, options.get('window_size', 5), options.get('top_k', 5)),
         cut_clips_task.si(video_pk, options.get('clip_count', 5), options.get('clip_duration', 30), options.get('speed', 1.0)),
         schedule_render_and_metadata.si(video_pk, options.get('render_mode', 'blur'), options.get('speed', 1.0), options.get('music_path'), options.get('music_volume', 0.5)),
