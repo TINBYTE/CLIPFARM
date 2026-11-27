@@ -1,14 +1,24 @@
 import client from './client'
 
-export const fetchVideos = (page = 1) => client.get(`/videos/?page=${page}`).then((r) => r.data)
+/** Liste paginée. folder : id d'un dossier, 'root' (hors dossier) ou rien (toutes) ; q : recherche dans tous les dossiers. */
+export const fetchVideos = (page = 1, { folder, q } = {}) =>
+  client.get('/videos/', { params: { page, folder: folder || undefined, q: q || undefined } }).then((r) => r.data)
 export const fetchVideoList = fetchVideos
 export const fetchVideo = (id) => client.get(`/videos/${id}/`).then((r) => r.data)
 export const fetchVideoStatus = (id) => client.get(`/videos/${id}/status/`).then((r) => r.data)
 export const fetchMoments = (id, page = 1) => client.get(`/videos/${id}/moments/?page=${page}`).then((r) => r.data)
 export const fetchVideoClips = (id, page = 1) => client.get(`/videos/${id}/clips/?page=${page}`).then((r) => r.data)
 
-export const createVideo = (source_url, isPlaylist = false) =>
-  client.post('/videos/', { source_url, is_playlist: isPlaylist }).then((r) => r.data)
+export const createVideo = (source_url, isPlaylist = false, folder = null) =>
+  client.post('/videos/', { source_url, is_playlist: isPlaylist, ...(folder ? { folder } : {}) }).then((r) => r.data)
+
+/** Dossiers de vidéos (imbricables). */
+export const fetchFolders = () => client.get('/videos/folders/').then((r) => r.data)
+export const createFolder = ({ path, parent = null }) => client.post('/videos/folders/', { path, parent }).then((r) => r.data)
+export const updateFolder = (id, data) => client.patch(`/videos/folders/${id}/`, data).then((r) => r.data)
+export const deleteFolder = (id) => client.delete(`/videos/folders/${id}/`).then((r) => r.data)
+export const moveVideoToFolder = (videoId, folder) => client.patch(`/videos/${videoId}/`, { folder: folder || null }).then((r) => r.data)
+export const folderClipsZipUrl = (id) => `${client.defaults.baseURL}/videos/folders/${id}/clips.zip`
 export const deleteVideo = (id) => client.delete(`/videos/${id}/delete/`).then((r) => r.data)
 
 export const updateCaptionsOffset = (id, captionsOffset) =>
@@ -42,3 +52,19 @@ export const createMoment = (id, { start_time, end_time }) =>
   client.post(`/videos/${id}/moments/`, { start_time, end_time }).then((r) => r.data)
 export const updateMoment = (momentId, data) => client.patch(`/videos/moments/${momentId}/`, data).then((r) => r.data)
 export const deleteMoment = (momentId) => client.delete(`/videos/moments/${momentId}/`).then((r) => r.data)
+
+/** Transcription détaillée : origine, fichiers (chemins relatifs), pistes YouTube, segments. */
+export const fetchTranscript = (id) => client.get(`/videos/${id}/transcript/`).then((r) => r.data)
+
+/** Comptes Instagram synchronisés (téléchargement des nouvelles vidéos de chaque profil). */
+export const fetchSources = () => client.get('/videos/sources/').then((r) => r.data)
+export const createSource = ({ url, folder = null, sync = true }) => client.post('/videos/sources/', { url, folder, sync }).then((r) => r.data)
+export const updateSource = (id, data) => client.patch(`/videos/sources/${id}/`, data).then((r) => r.data)
+export const deleteSource = (id) => client.delete(`/videos/sources/${id}/`).then((r) => r.data)
+export const syncSource = (id, limit = null) => client.post(`/videos/sources/${id}/sync/`, limit ? { limit } : {}).then((r) => r.data)
+export const fetchInstagramCookies = () => client.get('/videos/sources/cookies/').then((r) => r.data)
+export const uploadInstagramCookies = (file) => {
+  const form = new FormData()
+  form.append('file', file)
+  return client.post('/videos/sources/cookies/', form).then((r) => r.data)
+}

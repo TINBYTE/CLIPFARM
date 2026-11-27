@@ -11,6 +11,16 @@ import { ClipFileName, DeployToggle } from '../components/ClipDeploy'
 import ClipScriptViewer from '../components/ClipScriptViewer'
 import { EmptyState, ErrorState, Spinner, formatDuration, useToast } from '../components/ui'
 import { cn } from '../lib/utils'
+import { ColorRow, Section, Segmented, Slider, Switch } from '../components/editor/controls'
+import {
+  EffectsSection,
+  FormatSection,
+  MusicSection,
+  OverlaysSection,
+  TrimSection,
+  normalizeExtras,
+  outputSize,
+} from '../components/editor/EditorTools'
 
 /* ------------------------------------------------------------------ Réglages */
 
@@ -33,6 +43,7 @@ const DEFAULTS = {
   speed_factor: 1,
   mirror_enabled: false,
   mirror_direction: 'horizontal',
+  extras: normalizeExtras(),
 }
 
 const PRESETS = [
@@ -67,89 +78,13 @@ const fromSavedEdit = (edit, clip) => {
   Object.keys(DEFAULTS).forEach((key) => {
     if (saved[key] !== undefined && saved[key] !== null) next[key] = saved[key]
   })
-  next.render_mode = clip?.metadata?.render_mode || DEFAULTS.render_mode
+  next.extras = normalizeExtras(saved.extras)
+  next.render_mode = saved.extras?.output?.fit || clip?.metadata?.render_mode || DEFAULTS.render_mode
+  next.extras.output.fit = next.render_mode
   // Titre identique au titre IA (ou vide) : on reste en mode « titre IA par clip ».
   next.title_from_ai = !saved.title_text || saved.title_text === clip?.ai_title
   if (next.title_from_ai) next.title_text = ''
   return next
-}
-
-/* ------------------------------------------------------------------ Petits contrôles */
-
-function Section({ title, enabled, onToggle, children }) {
-  return (
-    <section className="border-b border-zinc-100 px-5 py-4 last:border-b-0">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[13px] font-semibold text-zinc-900">{title}</h3>
-        {onToggle && <Switch checked={enabled} onChange={onToggle} label={title} />}
-      </div>
-      {(enabled ?? true) && <div className="mt-3.5 space-y-3.5">{children}</div>}
-    </section>
-  )
-}
-
-function Switch({ checked, onChange, label }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={cn('relative h-5 w-9 shrink-0 rounded-full transition', checked ? 'bg-zinc-900' : 'bg-zinc-200')}
-    >
-      <span className={cn('absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform', checked ? 'translate-x-[18px]' : 'translate-x-0.5')} />
-    </button>
-  )
-}
-
-function Slider({ label, value, min, max, step = 1, onChange, format = (v) => v }) {
-  return (
-    <label className="block">
-      <div className="mb-1.5 flex items-center justify-between text-xs">
-        <span className="text-zinc-600">{label}</span>
-        <span className="tabular-nums text-zinc-400">{format(value)}</span>
-      </div>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
-    </label>
-  )
-}
-
-function Segmented({ value, options, onChange, label }) {
-  return (
-    <div className="segmented w-full" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button key={o.value} type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)} className="flex-1">
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-function ColorRow({ label, value, swatches, onChange, alpha = false }) {
-  const base = String(value || '#000000').slice(0, 7)
-  const suffix = alpha ? String(value || '').slice(7) : ''
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-xs text-zinc-600">{label}</span>
-      <div className="flex items-center gap-1.5">
-        {swatches.map((c) => (
-          <button
-            key={c}
-            type="button"
-            aria-label={c}
-            onClick={() => onChange(c + suffix)}
-            className={cn('h-5 w-5 rounded-full ring-1 ring-zinc-200 transition', base.toLowerCase() === c ? 'ring-2 ring-zinc-900 ring-offset-1' : 'hover:scale-110')}
-            style={{ background: c }}
-          />
-        ))}
-        <label className="relative h-5 w-5 cursor-pointer overflow-hidden rounded-full ring-1 ring-zinc-200" title="Autre couleur" style={{ background: 'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)' }}>
-          <input type="color" value={base} onChange={(e) => onChange(e.target.value + suffix)} className="absolute inset-0 cursor-pointer opacity-0" />
-        </label>
-      </div>
-    </div>
-  )
 }
 
 /* ------------------------------------------------------------------ Titre et hashtags du clip */
@@ -350,6 +285,9 @@ export default function ClipEditor() {
   const [offsetLoaded, setOffsetLoaded] = useState(false)
   const [previewTime, setPreviewTime] = useState(0)
   const [scriptOpen, setScriptOpen] = useState(false)
+  const [selectedOverlayId, setSelectedOverlayId] = useState(null)
+  const [previewElapsed, setPreviewElapsed] = useState(0)
+  const [showSafeZones, setShowSafeZones] = useState(false)
 
   const videoQuery = useQuery({ queryKey: ['video', videoId], queryFn: () => fetchVideo(videoId) })
   const clipsQuery = useQuery({
@@ -409,9 +347,22 @@ export default function ClipEditor() {
   }, [])
 
   const update = (patch) => {
-    setSettings((s) => ({ ...s, ...patch }))
+    setSettings((s) => {
+      const next = { ...s, ...patch }
+      // Les styles rapides changent render_mode : le cadrage avancé suit.
+      if (patch.render_mode && !patch.extras) next.extras = { ...next.extras, output: { ...next.extras.output, fit: patch.render_mode } }
+      return next
+    })
     setDirty(true)
   }
+  const updateExtras = useCallback((extras) => {
+    setSettings((s) => ({ ...s, extras }))
+    setDirty(true)
+  }, [])
+  const changeOverlay = useCallback((id, patch) => {
+    setSettings((s) => ({ ...s, extras: { ...s.extras, overlays: s.extras.overlays.map((o) => (o.id === id ? { ...o, ...patch } : o)) } }))
+    setDirty(true)
+  }, [])
 
   const targetIds = useMemo(() => {
     if (scope === 'current') return activeClip ? [activeClip.id] : []
@@ -443,7 +394,7 @@ export default function ClipEditor() {
     if (!targetIds.length || submitting || rendering) return
     setSubmitting(true)
     try {
-      const payload = { ...settings }
+      const payload = { ...settings, render_mode: settings.extras.output.fit }
       if (!payload.title_from_ai) payload.title_text = (payload.title_text || '').slice(0, 80)
       payload.speed_enabled = Number(payload.speed_factor) !== 1
       const result = await applyClipEdits(videoId, { clipIds: scope === 'all' ? null : targetIds, settings: payload })
@@ -520,7 +471,7 @@ export default function ClipEditor() {
   }
 
   const titleText = settings.title_from_ai ? activeClip?.ai_title || video?.title || '' : settings.title_text
-  const titleLines = settings.title_enabled && titleText ? wrapTitle(titleText, settings.title_font_size) : []
+  const titleLines = settings.title_enabled && titleText ? wrapTitle(titleText, settings.title_font_size, outputSize(settings.extras)[0]) : []
   const titleTruncated = titleLines.length === 3 && titleLines[2].endsWith('…') && !titleText.endsWith('…')
   const win = clipWindow(activeClip)
   const canPreviewSettings = win.fromSource && Boolean(video?.video_url)
@@ -629,15 +580,21 @@ export default function ClipEditor() {
                 sourceUrl={mediaUrl(video?.video_url)}
                 renderedUrl={mediaUrl(activeClip.video_url)}
                 settings={settings}
+                extras={settings.extras}
                 titleText={titleText}
                 captionsOffset={captionsOffset}
                 onTimeChange={setPreviewTime}
+                onElapsedChange={setPreviewElapsed}
+                selectedOverlayId={selectedOverlayId}
+                onSelectOverlay={setSelectedOverlayId}
+                onOverlayChange={changeOverlay}
+                showSafeZones={showSafeZones}
                 mode={effectiveMode}
                 maxHeight={720}
               />
             )}
             </div>
-            {activeClip && effectiveMode === 'preview' && canPreviewSettings && (
+            {activeClip && effectiveMode === 'preview' && canPreviewSettings && (activeClip.segments || []).length > 0 && (
               <TranscriptSync
                 className="hidden w-72 shrink-0 md:flex"
                 segments={activeClip.segments || []}
@@ -657,7 +614,7 @@ export default function ClipEditor() {
             </p>
           )}
           {effectiveMode === 'preview' && canPreviewSettings && (
-            <p className="mt-3 text-center text-[11px] text-zinc-400">Aperçu à l’échelle du rendu 1080×1920. Le fichier final peut différer légèrement (police, flou).</p>
+            <p className="mt-3 text-center text-[11px] text-zinc-400">Aperçu à l’échelle du rendu {outputSize(settings.extras).join('×')}{settings.extras.output.fit === 'original' ? ' (taille de la source)' : ''}. Le fichier final peut différer légèrement (police, flou).</p>
           )}
         </section>
 
@@ -685,19 +642,24 @@ export default function ClipEditor() {
               </div>
             </div>
 
-            <Section title="Format">
-              <Segmented
-                label="Fond"
-                value={settings.render_mode}
-                onChange={(v) => update({ render_mode: v })}
-                options={[{ value: 'blur', label: 'Fond flou' }, { value: 'bars', label: 'Bandes noires' }]}
+            <FormatSection
+              extras={settings.extras}
+              onExtras={updateExtras}
+              settings={settings}
+              onSettings={update}
+              showSafeZones={showSafeZones}
+              onSafeZones={setShowSafeZones}
+            />
+
+            {activeClip && (
+              <TrimSection
+                clip={activeClip}
+                sourceDuration={Number(video?.duration) || Number(activeClip.metadata?.source_duration) || null}
+                previewTime={effectiveMode === 'preview' && canPreviewSettings ? previewTime : null}
+                notify={notify}
+                onSaved={() => queryClient.invalidateQueries({ queryKey: ['video', 'clips', videoId] })}
               />
-              <Slider label="Vitesse" value={settings.speed_factor} min={0.75} max={1.5} step={0.05} onChange={(v) => update({ speed_factor: v })} format={(v) => `${Number(v).toFixed(2)}×`} />
-              <label className="flex items-center justify-between text-xs text-zinc-600">
-                Effet miroir
-                <Switch checked={settings.mirror_enabled} onChange={(v) => update({ mirror_enabled: v, mirror_direction: 'horizontal' })} label="Effet miroir" />
-              </label>
-            </Section>
+            )}
 
             <Section title="Sous-titres" enabled={settings.captions_enabled} onToggle={(v) => update({ captions_enabled: v })}>
               <Segmented
@@ -748,6 +710,20 @@ export default function ClipEditor() {
                 />
               </label>
             </Section>
+
+            <OverlaysSection
+              extras={settings.extras}
+              onExtras={updateExtras}
+              selectedId={selectedOverlayId}
+              onSelect={setSelectedOverlayId}
+              previewElapsed={previewElapsed}
+              clipDuration={win.duration / (Number(settings.speed_factor) || 1)}
+              notify={notify}
+            />
+
+            <MusicSection extras={settings.extras} onExtras={updateExtras} notify={notify} />
+
+            <EffectsSection extras={settings.extras} onExtras={updateExtras} />
           </div>
 
           {/* Barre d'action */}

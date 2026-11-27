@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Pause, Play, Volume2, VolumeX } from 'lucide-react'
 import { formatDuration } from './ui'
+import { mediaUrl } from '../api/videos'
+import { outputSize } from './editor/EditorTools'
 
 /*
  * Aperçu de l'habillage, à l'échelle du rendu final (1080x1920).
@@ -8,7 +10,6 @@ import { formatDuration } from './ui'
  * et Scripts/MODULE3/vertical_editor.py (drawtext du titre, fond flou ou bandes).
  */
 const OUT_W = 1080
-const OUT_H = 1920
 const CAPTION_CHUNK_CHARS = 28
 const CAPTION_SIDE_MARGIN = 40
 const CAPTION_BOX_PADDING = 8
@@ -42,9 +43,9 @@ export function captionChunks(text, start, end, maxLen = CAPTION_CHUNK_CHARS) {
   })
 }
 
-/** Même règle que wrap_title (vertical_editor.py) : lignes de ~1080 px, 3 lignes max. */
-export function wrapTitle(text, fontSize) {
-  const maxChars = Math.max(8, Math.floor((OUT_W - 2 * 60) / (fontSize * 0.56)))
+/** Même règle que wrap_title (vertical_editor.py) : lignes à la largeur de sortie, 3 lignes max. */
+export function wrapTitle(text, fontSize, width = OUT_W) {
+  const maxChars = Math.max(8, Math.floor((width - 2 * 60) / (fontSize * 0.56)))
   const lines = []
   let current = ''
   for (const word of (text || '').split(/\s+/).filter(Boolean)) {
@@ -83,20 +84,47 @@ export function clipWindow(clip) {
   return { start: 0, duration: Number(meta.duration) || 0, fromSource: false }
 }
 
-export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mode = 'preview', titleText, captionsOffset = 0, onTimeChange, maxHeight = 640 }) {
+// Zones masquées par l'interface TikTok / Reels / Shorts (en px sur 1080×1920).
+const SAFE_TOP = 220
+const SAFE_BOTTOM = 450
+const SAFE_RIGHT = 140
+
+export default function ClipPreview({
+  clip,
+  sourceUrl,
+  renderedUrl,
+  settings,
+  extras,
+  mode = 'preview',
+  titleText,
+  captionsOffset = 0,
+  onTimeChange,
+  onElapsedChange,
+  maxHeight = 640,
+  selectedOverlayId,
+  onSelectOverlay,
+  onOverlayChange,
+  showSafeZones = false,
+}) {
   const frameRef = useRef(null)
   const fgRef = useRef(null)
   const bgRef = useRef(null)
+  const musicRef = useRef(null)
+  const dragRef = useRef(null)
   const [frameHeight, setFrameHeight] = useState(maxHeight)
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(true)
   const [time, setTime] = useState(0) // secondes dans la source (aperçu) ou le fichier (rendu)
+  const [naturalSize, setNaturalSize] = useState(null)
 
   const win = clipWindow(clip)
   const showRendered = mode === 'rendered' || !win.fromSource
   const src = showRendered ? renderedUrl : sourceUrl
   const speed = settings.speed_enabled ? Number(settings.speed_factor) || 1 : 1
-  const scale = frameHeight / OUT_H
+  const fit = extras?.output?.fit || settings.render_mode || 'blur'
+  const [outW, outH] = outputSize(extras, naturalSize)
+  const scale = frameHeight / outH
+  const landscape = outW > outH
 
   useLayoutEffect(() => {
     const el = frameRef.current
@@ -144,6 +172,9 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
     setTime(video.currentTime)
   }
 
+  const music = extras?.music
+  const musicSrc = !showRendered && music?.enabled && music?.url ? mediaUrl(music.url) : null
+
   const togglePlay = useCallback(() => {
     const video = fgRef.current
     if (!video) return
@@ -155,6 +186,21 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
       bgRef.current?.pause()
     }
   }, [])
+
+  // Musique de fond jouée avec l'aperçu (position = début musique + temps écoulé).
+  useEffect(() => {
+    const audio = musicRef.current
+    if (!audio) return
+    audio.volume = Math.max(0, Math.min(1, Number(music?.volume ?? 0.25)))
+    audio.muted = muted
+    if (playing && musicSrc) {
+      const target = Number(music?.start || 0) + Math.max(0, (fgRef.current?.currentTime ?? rangeStart) - rangeStart) / speed
+      if (Math.abs(audio.currentTime - target) > 0.4) audio.currentTime = target
+      audio.play().catch(() => {})
+    } else {
+      audio.pause()
+    }
+  }, [playing, musicSrc, music?.volume, music?.start, muted, rangeStart, speed])
 
   // Espace = lecture/pause (hors champs de saisie)
   useEffect(() => {
@@ -184,19 +230,53 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
   const titleSize = Math.max(16, Math.min(160, Number(settings.title_font_size) || 52))
   const titleY = Math.max(16, Number(settings.title_position_y) || 0)
   const mirror = settings.mirror_enabled ? (settings.mirror_direction === 'vertical' ? 'scaleY(-1)' : 'scaleX(-1)') : 'none'
-  const blur = (settings.render_mode || 'blur') === 'blur'
+  const blur = fit === 'blur'
+  const fgFit = fit === 'crop' ? 'object-cover' : 'object-contain'
 
   const elapsed = Math.max(0, (time - rangeStart) / (showRendered ? 1 : speed))
   const total = showRendered ? fgRef.current?.duration || 0 : win.duration / speed
+  useEffect(() => {
+    if (!showRendered) onElapsedChange?.(elapsed)
+  }, [elapsed, showRendered, onElapsedChange])
+
+  const effects = extras?.effects || {}
+  const zoomScale = effects.zoom?.enabled && total ? 1 + Number(effects.zoom.amount || 0.08) * Math.min(1, elapsed / total) : 1
+  const overlays = extras?.overlays || []
+  const bar = effects.progress_bar || {}
+
+  // Glisser-déposer des éléments dans l'aperçu (position = centre, en fraction du cadre).
+  const startDrag = (event, overlay) => {
+    event.stopPropagation()
+    event.preventDefault()
+    onSelectOverlay?.(overlay.id)
+    const rect = frameRef.current?.getBoundingClientRect()
+    if (!rect) return
+    dragRef.current = { id: overlay.id, rect }
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+  }
+  const moveDrag = (event) => {
+    const drag = dragRef.current
+    if (!drag) return
+    const x = Math.min(1, Math.max(0, (event.clientX - drag.rect.left) / drag.rect.width))
+    const y = Math.min(1, Math.max(0, (event.clientY - drag.rect.top) / drag.rect.height))
+    onOverlayChange?.(drag.id, { x: Number(x.toFixed(3)), y: Number(y.toFixed(3)) })
+  }
+  const endDrag = () => {
+    dragRef.current = null
+  }
 
   return (
     <div className="flex h-full flex-col items-center">
       <div
         ref={frameRef}
-        className="relative aspect-[9/16] h-full max-h-full overflow-hidden rounded-xl bg-zinc-950 shadow-pop ring-1 ring-zinc-900/10"
-        style={{ maxHeight }}
+        className="relative h-full max-h-full max-w-full overflow-hidden rounded-xl bg-zinc-950 shadow-pop ring-1 ring-zinc-900/10"
+        style={{ maxHeight: landscape ? Math.min(maxHeight, 420) : maxHeight, aspectRatio: `${outW} / ${outH}` }}
         onClick={togglePlay}
+        onPointerMove={moveDrag}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
       >
+        {musicSrc && <audio ref={musicRef} src={musicSrc} loop preload="auto" />}
         {!src ? (
           <div className="flex h-full items-center justify-center px-6 text-center text-xs text-zinc-400">Vidéo indisponible</div>
         ) : showRendered ? (
@@ -214,6 +294,7 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
           />
         ) : (
           <>
+            <div className="absolute inset-0" style={{ transform: zoomScale !== 1 ? `scale(${zoomScale})` : undefined }}>
             {blur && (
               <video
                 ref={bgRef}
@@ -234,12 +315,20 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
               muted={muted}
               playsInline
               preload="metadata"
-              className="absolute inset-0 h-full w-full object-contain"
+              className={`absolute inset-0 h-full w-full ${fgFit}`}
               style={{ transform: mirror }}
               onTimeUpdate={onTimeUpdate}
+              onLoadedMetadata={(e) => e.currentTarget.videoWidth && setNaturalSize([e.currentTarget.videoWidth, e.currentTarget.videoHeight])}
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
             />
+            </div>
+
+            {overlays
+              .filter((o) => o.type !== 'text')
+              .map((o) => (
+                <OverlayItem key={o.id} overlay={o} scale={scale} outW={outW} outH={outH} elapsed={elapsed} selected={o.id === selectedOverlayId} onPointerDown={startDrag} />
+              ))}
 
             {settings.title_enabled && titleText && (
               <div className="pointer-events-none absolute inset-x-0 flex justify-center" style={{ top: (titleY - TITLE_BOX_BORDER) * scale }}>
@@ -255,7 +344,7 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
                     padding: TITLE_BOX_BORDER * scale,
                   }}
                 >
-                  {wrapTitle(titleText, titleSize).join('\n')}
+                  {wrapTitle(titleText, titleSize, outW).join('\n')}
                 </span>
               </div>
             )}
@@ -289,7 +378,32 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
                 </span>
               </div>
             )}
+
+            {overlays
+              .filter((o) => o.type === 'text')
+              .map((o) => (
+                <OverlayItem key={o.id} overlay={o} scale={scale} outW={outW} outH={outH} elapsed={elapsed} selected={o.id === selectedOverlayId} onPointerDown={startDrag} />
+              ))}
+
+            {bar.enabled && (
+              <ProgressBar
+                position={bar.position}
+                thickness={Math.max(2, Number(bar.height || 12) * scale)}
+                color={hexToRgba(bar.color, '#facc15')}
+                progress={total ? Math.min(1, elapsed / total) : 0}
+                width={outW * scale}
+                height={outH * scale}
+              />
+            )}
           </>
+        )}
+
+        {showSafeZones && outW < outH && (
+          <div className="pointer-events-none absolute inset-0 text-[9px] font-medium uppercase tracking-wide text-white/90">
+            <div className="absolute inset-x-0 top-0 flex items-end justify-center bg-rose-500/25 pb-1" style={{ height: SAFE_TOP * scale }}>zone masquée</div>
+            <div className="absolute inset-x-0 bottom-0 flex items-start justify-center bg-rose-500/25 pt-1" style={{ height: SAFE_BOTTOM * scale }}>légende · boutons</div>
+            <div className="absolute right-0 bg-rose-500/20" style={{ top: SAFE_TOP * scale, bottom: SAFE_BOTTOM * scale, width: SAFE_RIGHT * scale }} />
+          </div>
         )}
 
         {!playing && src && (
@@ -328,5 +442,84 @@ export default function ClipPreview({ clip, sourceUrl, renderedUrl, settings, mo
         </button>
       </div>
     </div>
+  )
+}
+
+
+/** Élément ajouté (texte, emoji, image), déplaçable à la souris dans l'aperçu. */
+function OverlayItem({ overlay: o, scale, outW, outH, elapsed, selected, onPointerDown }) {
+  const visible = elapsed >= (Number(o.start) || 0) && (o.end == null || o.end === '' || elapsed <= Number(o.end))
+  if (!visible && !selected) return null
+  const style = {
+    left: (Number(o.x) || 0.5) * outW * scale,
+    top: (Number(o.y) || 0.5) * outH * scale,
+    transform: 'translate(-50%, -50%)',
+    opacity: visible ? Number(o.opacity ?? 1) : 0.35,
+    touchAction: 'none',
+  }
+  const ring = selected ? 'outline outline-2 outline-offset-2 outline-sky-400' : 'hover:outline hover:outline-1 hover:outline-white/70'
+  if (o.type === 'text') {
+    const size = Number(o.font_size || 64)
+    const bg = String(o.bg_color || '#00000000')
+    const noBox = bg.length === 9 && bg.toLowerCase().endsWith('00')
+    return (
+      <div
+        className={`absolute cursor-move select-none whitespace-pre-wrap text-center ${ring}`}
+        style={{
+          ...style,
+          maxWidth: outW * scale * 0.95,
+          fontFamily: 'Arial, "DejaVu Sans", sans-serif',
+          fontWeight: o.bold === false ? 400 : 700,
+          fontSize: size * scale,
+          lineHeight: 1.15,
+          color: hexToRgba(o.color, '#ffffff'),
+          background: noBox ? 'transparent' : hexToRgba(bg, '#000000b3'),
+          padding: noBox ? 0 : Math.max(8, size / 4) * scale,
+          textShadow: noBox ? '0 0 3px #000, 0 0 3px #000, 0 0 3px #000' : 'none',
+        }}
+        dir="auto"
+        onPointerDown={(e) => onPointerDown(e, o)}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {(o.text || '').replace(/\p{Extended_Pictographic}/gu, '')}
+      </div>
+    )
+  }
+  const width = (Number(o.w) || 0.2) * outW * scale
+  return (
+    <div className={`absolute cursor-move select-none ${ring}`} style={style} onPointerDown={(e) => onPointerDown(e, o)} onClick={(e) => e.stopPropagation()}>
+      {o.type === 'emoji' ? (
+        <span style={{ fontSize: width * 0.86, lineHeight: 1, display: 'block' }}>{o.emoji}</span>
+      ) : (
+        <img src={mediaUrl(o.url)} alt="" draggable={false} style={{ width, display: 'block' }} />
+      )}
+    </div>
+  )
+}
+
+/** Barre de progression : en haut, en bas, ou autour du cadre (même tracé que le rendu ffmpeg). */
+function ProgressBar({ position, thickness, color, progress, width, height }) {
+  const base = { position: 'absolute', background: color, pointerEvents: 'none' }
+  if (position !== 'border') {
+    return <div style={{ ...base, left: 0, [position === 'top' ? 'top' : 'bottom']: 0, height: thickness, width: `${progress * 100}%` }} />
+  }
+  // Longueur parcourue sur le périmètre, sens horaire depuis le coin haut-gauche.
+  let done = progress * 2 * (width + height)
+  const take = (length) => {
+    const value = Math.max(0, Math.min(length, done))
+    done -= length
+    return value
+  }
+  const top = take(width)
+  const right = take(height)
+  const bottom = take(width)
+  const left = take(height)
+  return (
+    <>
+      <div style={{ ...base, top: 0, left: 0, height: thickness, width: top }} />
+      <div style={{ ...base, top: 0, right: 0, width: thickness, height: right }} />
+      <div style={{ ...base, bottom: 0, right: 0, height: thickness, width: bottom }} />
+      <div style={{ ...base, bottom: 0, left: 0, width: thickness, height: left }} />
+    </>
   )
 }

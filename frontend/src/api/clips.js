@@ -17,3 +17,18 @@ export const applyClipEdits = (videoId, { clipIds = null, settings }) =>
   client
     .patch(`/videos/${videoId}/clips/batch-edit/`, clipIds ? { clip_ids: clipIds, settings } : { all: true, settings })
     .then((r) => r.data)
+
+/** Bibliothèque de l'éditeur : kind = 'music' | 'images'. */
+export const fetchAssets = (kind) => client.get('/videos/assets/', { params: { kind } }).then((r) => r.data)
+export const uploadAsset = (kind, file) => {
+  const form = new FormData()
+  form.append('kind', kind)
+  form.append('file', file)
+  return client.post('/videos/assets/', form).then((r) => r.data)
+}
+
+/** Raccourcir / allonger un clip : bornes en secondes dans la vidéo source. */
+export const updateClipWindow = (id, start, end) => client.patch(`/videos/clips/${id}/window/`, { start, end }).then((r) => r.data)
+
+/** Un clip = la vidéo entière (vidéos déjà verticales : on passe directement à l'habillage). */
+export const createWholeClip = (videoId) => client.post(`/videos/${videoId}/clips/whole/`).then((r) => r.data)

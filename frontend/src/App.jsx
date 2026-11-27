@@ -8,6 +8,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Videos = lazy(() => import('./pages/Videos'))
 const VideoDetail = lazy(() => import('./pages/VideoDetail'))
 const Clips = lazy(() => import('./pages/Clips'))
+const Sources = lazy(() => import('./pages/Sources'))
 const ClipEditor = lazy(() => import('./pages/ClipEditor'))
 
 const PageLoader = () => (
@@ -49,6 +50,7 @@ export default function App() {
         <Route path="/videos/:videoId/editor" element={page(<ClipEditor />)} />
         <Route path="/videos/:videoId/clips/batch-editor" element={<LegacyEditorRedirect />} />
         <Route path="/clips" element={page(<Clips />)} />
+        <Route path="/sources" element={page(<Sources />)} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

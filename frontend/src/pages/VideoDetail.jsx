@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
+  Smartphone,
   Play,
   Square,
   Trash2,
@@ -22,11 +23,12 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { cancelVideoProcess, deleteVideo, fetchMoments, fetchVideo, fetchVideoClips, fetchVideoStatus, mediaUrl, runVideoStep } from '../api/videos'
-import { deleteClip, regenerateClipMetadata } from '../api/clips'
+import { createWholeClip, deleteClip, regenerateClipMetadata } from '../api/clips'
 import ClipCard from '../components/ClipCard'
 import StatusBadge from '../components/StatusBadge'
 import TranscriptionPanel from '../components/TranscriptionPanel'
 import MomentPicker from '../components/MomentPicker'
+import TranscriptViewer from '../components/TranscriptViewer'
 import VideoThumb from '../components/VideoThumb'
 import { EmptyState, ErrorState, ProgressBar, Spinner, formatDuration, isRunning, useToast } from '../components/ui'
 import { cn } from '../lib/utils'
@@ -138,7 +140,10 @@ export default function VideoDetail() {
       writeStored(OPTIONS_KEY, next)
       return next
     })
-  const [transcriptionMode, setTranscriptionModeState] = useState(() => (readStored(TRANSCRIPTION_MODE_KEY, 'local') === 'import' ? 'import' : 'local'))
+  const [transcriptionMode, setTranscriptionModeState] = useState(() => {
+    const stored = readStored(TRANSCRIPTION_MODE_KEY, 'youtube')
+    return ['youtube', 'local', 'import'].includes(stored) ? stored : 'youtube'
+  })
   const setTranscriptionMode = (value) => {
     setTranscriptionModeState(value)
     writeStored(TRANSCRIPTION_MODE_KEY, value)
@@ -207,6 +212,17 @@ export default function VideoDetail() {
     },
   })
 
+  // Vidéo déjà verticale (TikTok, Reels, Shorts, Snap…) : un seul clip = la vidéo
+  // entière, sans analyse ni découpe, et on passe directement à l'habillage.
+  const wholeMutation = useMutation({
+    mutationFn: () => createWholeClip(id),
+    onSuccess: (clip) => {
+      refreshAll()
+      navigate(`/videos/${id}/editor?clip=${clip.id}`)
+    },
+    onError: (error) => notify(error.response?.data?.error || 'Impossible de créer le clip.', 'error'),
+  })
+
   const deleteClipMutation = useMutation({
     mutationFn: deleteClip,
     onSuccess: () => {
@@ -215,10 +231,12 @@ export default function VideoDetail() {
     },
   })
 
-  const playMoment = (moment) => {
+  const playMoment = (moment) => seekSource(moment.start_time)
+
+  const seekSource = (seconds) => {
     const player = sourceRef.current
     if (!player) return
-    player.currentTime = moment.start_time
+    player.currentTime = seconds
     player.play().catch(() => {})
     player.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }
@@ -242,7 +260,7 @@ export default function VideoDetail() {
       {
         key: 'transcribe',
         done: (video?.segments_count || 0) > 0,
-        summary: video?.segments_count ? `${video.segments_count} segments` : transcriptionMode === 'import' ? 'Import depuis un site externe' : 'Whisper sur cette machine',
+        summary: video?.segments_count ? `${video.segments_count} segments` : transcriptionMode === 'import' ? 'Import depuis un site externe' : transcriptionMode === 'youtube' ? 'Sous-titres YouTube (langue originale)' : 'Whisper sur cette machine',
       },
       {
         key: 'analyze',
@@ -270,6 +288,9 @@ export default function VideoDetail() {
   const currentStep = status?.current_step
   const progress = Math.max(0, Math.min(100, Number(status?.progress ?? video?.progress_percentage ?? 0)))
   const sourceUrl = mediaUrl(video?.video_url)
+  const meta = video?.metadata || {}
+  const isVerticalSource =
+    video?.platform === 'instagram' || /tiktok|snapchat|shorts/i.test(video?.source_url || '') || (meta.width && meta.height && meta.height > meta.width)
 
   return (
     <div className="space-y-6">
@@ -298,6 +319,16 @@ export default function VideoDetail() {
             ) : (
               <button className="action-button-primary" onClick={() => runStep('pipeline')} disabled={runMutation.isPending}>
                 <Play size={13} fill="currentColor" /> Tout lancer
+              </button>
+            )}
+            {video?.downloads_path && (
+              <button
+                className={cn(isVerticalSource ? 'action-button-primary' : 'action-button-secondary')}
+                onClick={() => wholeMutation.mutate()}
+                disabled={wholeMutation.isPending || running}
+                title="Vidéo déjà verticale (TikTok, Reels, Shorts, Snap…) : pas d’analyse ni de découpe, on passe directement à l’habillage"
+              >
+                {wholeMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Smartphone size={14} />} Habiller la vidéo entière
               </button>
             )}
             {clips.length > 0 && (
@@ -352,7 +383,7 @@ export default function VideoDetail() {
               </div>
             ) : clips.length === 0 ? (
               <EmptyState icon={Clapperboard} title="Pas encore de clips">
-                Lance « Tout lancer » ou les étapes ci-dessous une à une.
+                Lance « Tout lancer » ou les étapes ci-dessous une à une. Vidéo déjà verticale ? « Habiller la vidéo entière » passe directement à l’éditeur.
               </EmptyState>
             ) : (
               <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
@@ -445,6 +476,8 @@ export default function VideoDetail() {
               </div>
             </details>
           </section>
+
+          <TranscriptViewer videoId={id} onSeek={sourceUrl ? seekSource : undefined} />
         </div>
 
         {/* Colonne latérale : vidéo source */}

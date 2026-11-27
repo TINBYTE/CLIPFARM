@@ -1,14 +1,17 @@
 import React, { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Link2, Loader2 } from 'lucide-react'
-import { createVideo } from '../api/videos'
+import { createVideo, fetchFolders } from '../api/videos'
 import { Modal } from './ui'
 
 /**
  * Ajout d'une vidéo (URL YouTube ou playlist). Le champ est focalisé à
  * l'ouverture, Entrée valide, Échap ferme (A3-20, A3-29).
  */
-export default function AddVideoModal({ onClose, onCreated }) {
+export default function AddVideoModal({ onClose, onCreated, defaultFolder = null }) {
   const [url, setUrl] = useState('')
+  const [folder, setFolder] = useState(defaultFolder ? String(defaultFolder) : '')
+  const foldersQuery = useQuery({ queryKey: ['folders'], queryFn: fetchFolders })
   const [isPlaylist, setIsPlaylist] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
@@ -21,7 +24,7 @@ export default function AddVideoModal({ onClose, onCreated }) {
     setLoading(true)
     setError(null)
     try {
-      const video = await createVideo(url.trim(), isPlaylist)
+      const video = await createVideo(url.trim(), isPlaylist, folder ? Number(folder) : null)
       onCreated?.(video)
     } catch (e) {
       const data = e.response?.data
@@ -61,6 +64,18 @@ export default function AddVideoModal({ onClose, onCreated }) {
               disabled={loading}
             />
           </div>
+        </label>
+
+        <label className="field-group">
+          <span>Dossier</span>
+          <select className="input" value={folder} onChange={(e) => setFolder(e.target.value)} disabled={loading}>
+            <option value="">Aucun dossier</option>
+            {(foldersQuery.data || []).map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.path}
+              </option>
+            ))}
+          </select>
         </label>
 
         <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-zinc-200 px-3 py-2.5 hover:bg-zinc-50">

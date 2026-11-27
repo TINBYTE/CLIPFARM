@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { LayoutGrid, Film, Clapperboard, Plus, Menu, X, Loader2 } from 'lucide-react'
+import { LayoutGrid, Film, Clapperboard, AtSign, Plus, Menu, X, Loader2 } from 'lucide-react'
 import { fetchVideos } from '../api/videos'
 import AddVideoModal from './AddVideoModal'
 import { isRunning } from './ui'
@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Tableau de bord', icon: LayoutGrid, end: true },
   { to: '/videos', label: 'Vidéos', icon: Film },
   { to: '/clips', label: 'Clips', icon: Clapperboard },
+  { to: '/sources', label: 'Comptes', icon: AtSign },
 ]
 
 const ShellContext = createContext({ openAddVideo: () => {} })
@@ -100,6 +101,7 @@ function SidebarContent({ onNavigate, onAddVideo }) {
 
 export default function Layout() {
   const [addOpen, setAddOpen] = useState(false)
+  const [addFolder, setAddFolder] = useState(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -108,7 +110,11 @@ export default function Layout() {
   // L'éditeur occupe toute la largeur.
   const fullBleed = /\/editor$/.test(pathname)
 
-  const openAddVideo = useCallback(() => setAddOpen(true), [])
+  // folder : dossier pré-sélectionné (page Vidéos ouverte sur un dossier).
+  const openAddVideo = useCallback((folder = null) => {
+    setAddFolder(typeof folder === 'number' || typeof folder === 'string' ? folder : null)
+    setAddOpen(true)
+  }, [])
 
   // Raccourci « N » pour ajouter une vidéo (hors champs de saisie).
   useEffect(() => {
@@ -116,18 +122,19 @@ export default function Layout() {
       const tag = (e.target?.tagName || '').toLowerCase()
       if (e.key.toLowerCase() === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey && !['input', 'textarea', 'select'].includes(tag) && !e.target?.isContentEditable) {
         e.preventDefault()
-        setAddOpen(true)
+        openAddVideo()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [openAddVideo])
 
   useEffect(() => setMobileOpen(false), [pathname])
 
   const handleCreated = (video) => {
     setAddOpen(false)
     queryClient.invalidateQueries({ queryKey: ['videos'] })
+    queryClient.invalidateQueries({ queryKey: ['folders'] })
     queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     // A3-08 : on suit le téléchargement sur la page de la vidéo, pas dans une modale.
     if (video?.id) navigate(`/videos/${video.id}`)
@@ -165,7 +172,7 @@ export default function Layout() {
         </main>
       </div>
 
-      {addOpen && <AddVideoModal onClose={() => setAddOpen(false)} onCreated={handleCreated} />}
+      {addOpen && <AddVideoModal onClose={() => setAddOpen(false)} onCreated={handleCreated} defaultFolder={addFolder} />}
     </ShellContext.Provider>
   )
 }

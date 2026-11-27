@@ -3,10 +3,11 @@ import { Upload, FileAudio, Loader2, CheckCircle2, AlertTriangle } from 'lucide-
 import { importTranscript, transcriptionAudioUrl } from '../api/videos'
 
 const ACCEPT = '.srt,.vtt,.txt,.json,text/plain,application/json'
-const SOURCE_LABELS = { import: 'importée', 'youtube-vtt': 'sous-titres YouTube', whisper: 'Whisper local' }
+const SOURCE_LABELS = { import: 'importée', youtube: 'sous-titres YouTube', 'youtube-vtt': 'sous-titres YouTube', whisper: 'Whisper local' }
 
 /**
  * Choix du mode de transcription :
+ * - « youtube » : transcription automatique de YouTube dans la langue parlée (piste « -orig ») ;
  * - « local » : Whisper sur cette machine ;
  * - « import » : transcription faite sur un site externe, fichier joint ou texte collé.
  */
@@ -54,6 +55,9 @@ export default function TranscriptionPanel({
     <div id="transcription-panel" className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         <div className="segmented" role="group" aria-label="Mode de transcription">
+          <button type="button" aria-pressed={mode === 'youtube'} onClick={() => onModeChange('youtube')}>
+            Sous-titres YouTube
+          </button>
           <button type="button" aria-pressed={mode === 'local'} onClick={() => onModeChange('local')}>
             Sur ma machine
           </button>
@@ -63,6 +67,13 @@ export default function TranscriptionPanel({
         </div>
         {segmentsCount > 0 && transcriptSource && <span className="text-[11px] text-zinc-400">Actuelle : {SOURCE_LABELS[transcriptSource] || transcriptSource}</span>}
       </div>
+
+      {mode === 'youtube' && (
+        <p className="text-xs text-zinc-500">
+          Instantané : reprend la transcription automatique de YouTube dans la langue de la vidéo (piste « originale »,
+          jamais une traduction), découpée en lignes courtes. Si la vidéo n’en a pas, Whisper darija prend le relais.
+        </p>
+      )}
 
       {mode === 'local' && (
         <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
