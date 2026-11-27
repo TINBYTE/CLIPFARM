@@ -49,3 +49,6 @@ celerybeat-schedule*
 # Modèles Whisper convertis (darija, ~0,8 Go) et venv de conversion (torch)
 backend/models/
 .venv-convert/
+
+# Cookies et secrets locaux (jamais dans git)
+backend/secrets/
