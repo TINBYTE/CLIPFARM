@@ -2,13 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Download,
-  Loader2,
   Smartphone,
-  X,
   Film,
   Folder as FolderIcon,
   FolderPlus,
@@ -26,8 +23,10 @@ import {
   folderClipsZipUrl,
   moveVideoToFolder,
   updateFolder,
+  videoBulkAction,
 } from '../api/videos'
 import { createWholeClips } from '../api/clips'
+import { BulkButton, SelectBox, SelectToggle, SelectionBar, useSelection } from '../components/Selection'
 import StatusBadge from '../components/StatusBadge'
 import VideoThumb from '../components/VideoThumb'
 import { useShell } from '../components/Layout'
@@ -91,19 +90,10 @@ export default function Videos() {
   const { notify } = useToast()
   const navigate = useNavigate()
   const location = useLocation()
-  // Sélection de vidéos à éditer comme clips (en masse, sans analyse ni découpe).
-  const [selecting, setSelecting] = useState(false)
-  const [selected, setSelected] = useState(() => new Set())
-  const toggleSelected = (id) =>
-    setSelected((prev) => {
-      const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
-      return next
-    })
-  const stopSelecting = () => {
-    setSelecting(false)
-    setSelected(new Set())
-  }
+  // Sélection multiple : éditer comme clips, déplacer, supprimer.
+  const selection = useSelection()
+  const selecting = selection.selecting
+  const [moveTarget, setMoveTarget] = useState('')
 
   const setQuery = (patch) => {
     const next = { folder: folderId ? String(folderId) : '', q, page: '', ...patch }
@@ -160,10 +150,26 @@ export default function Videos() {
       }
       if (!ids.length) return
       refresh()
-      stopSelecting()
+      selection.stop()
       navigate(`/editor?clips=${ids.join(',')}&back=${encodeURIComponent(location.pathname + location.search)}`)
     },
     onError: (error) => notify(errorText(error, 'Impossible de préparer les clips.'), 'error'),
+  })
+
+  const bulkMutation = useMutation({
+    mutationFn: ({ action, folder }) => videoBulkAction(action, selection.ids, action === 'move' ? { folder } : {}),
+    onSuccess: (data, { action }) => {
+      if (action === 'delete') {
+        notify(`${data.done} vidéo(s) supprimée(s).${data.skipped ? ` ${data.skipped} en cours de traitement, gardée(s).` : ''}`, 'success')
+        selection.clear()
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      } else {
+        notify(data.folder_path ? `${data.done} vidéo(s) rangée(s) dans « ${data.folder_path} ».` : `${data.done} vidéo(s) sorties du dossier.`, 'success')
+        setMoveTarget('')
+      }
+      refresh()
+    },
+    onError: (error) => notify(errorText(error, 'Action impossible.'), 'error'),
   })
 
   const deleteMutation = useMutation({
@@ -283,13 +289,7 @@ export default function Videos() {
             </button>
           </>
         )}
-        <button
-          className={cn(selecting ? 'action-button-primary' : 'action-button-secondary')}
-          onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
-          title="Choisir des vidéos à éditer directement comme clips (Reels, TikTok, Facebook…)"
-        >
-          <CheckSquare size={15} /> {selecting ? 'Terminer' : 'Sélectionner'}
-        </button>
+        <SelectToggle selection={selection} title="Choisir des vidéos : éditer comme clips, déplacer ou supprimer en une fois" />
         <button className="action-button-secondary" onClick={() => setDialog({ kind: 'create' })}>
           <FolderPlus size={15} /> Nouveau dossier
         </button>
@@ -383,7 +383,7 @@ export default function Videos() {
               key={video.id}
               className={cn(
                 'card group relative flex flex-col overflow-hidden transition hover:border-zinc-300',
-                selecting && selected.has(video.id) && 'border-zinc-900 ring-2 ring-zinc-900'
+                selecting && selection.has(video.id) && 'border-zinc-900 ring-2 ring-zinc-900'
               )}
               draggable={!selecting}
               onDragStart={(e) => {
@@ -392,9 +392,7 @@ export default function Videos() {
               }}
             >
               {selecting && (
-                <label className="absolute left-2 top-2 z-10 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md bg-white/90 shadow" title="Sélectionner">
-                  <input type="checkbox" checked={selected.has(video.id)} onChange={() => toggleSelected(video.id)} aria-label={`Sélectionner ${video.title || 'la vidéo'}`} />
-                </label>
+                <SelectBox checked={selection.has(video.id)} onChange={() => selection.toggle(video.id)} label={`Sélectionner ${video.title || 'la vidéo'}`} />
               )}
               {video.whole_clip_id && (
                 <Link
@@ -407,7 +405,7 @@ export default function Videos() {
                 </Link>
               )}
               {selecting ? (
-                <button type="button" className="block text-left" onClick={() => toggleSelected(video.id)}>
+                <button type="button" className="block text-left" onClick={() => selection.toggle(video.id)}>
                   <VideoThumb video={video} className="rounded-none" />
                 </button>
               ) : (
@@ -461,54 +459,71 @@ export default function Videos() {
         </div>
       )}
 
-      {selecting && (
-        <div className="sticky bottom-4 z-20 mt-6 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white/95 p-3 shadow-lg backdrop-blur">
-          <span className="px-1 text-sm font-medium text-zinc-900">
-            {selected.size} sélectionnée{selected.size > 1 ? 's' : ''}
-          </span>
-          <button className="action-button-ghost btn-sm" onClick={() => setSelected(new Set([...selected, ...list.map((v) => v.id)]))}>
-            Toute la page
-          </button>
+      <SelectionBar
+        selection={selection}
+        pageIds={list.map((v) => v.id)}
+        helpers={
           <button
             className="action-button-ghost btn-sm"
-            onClick={() => setSelected(new Set([...selected, ...list.filter(looksVertical).map((v) => v.id)]))}
+            onClick={() => selection.add(list.filter(looksVertical).map((v) => v.id))}
             title="Ajoute les vidéos de cette page qui semblent déjà verticales (Instagram, TikTok, Shorts, Snap, ou format portrait)"
           >
             <Smartphone size={13} /> Verticales de la page
           </button>
-          {selected.size > 0 && (
-            <button className="action-button-ghost btn-sm" onClick={() => setSelected(new Set())}>
-              Vider
-            </button>
-          )}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {current && !q && (
-              <button
-                className="action-button-secondary btn-sm"
-                disabled={wholeMutation.isPending || !total}
-                onClick={() => {
-                  if (window.confirm(`Éditer les ${total} vidéos de « ${current.path} » comme clips (sans analyse ni découpe) ?`)) wholeMutation.mutate({ folder: current.id })
-                }}
-                title="Toutes les vidéos de ce dossier, pas seulement cette page"
-              >
-                Tout le dossier ({total})
-              </button>
-            )}
-            <button
-              className="action-button-primary btn-sm"
-              disabled={!selected.size || wholeMutation.isPending}
-              onClick={() => wholeMutation.mutate({ videoIds: [...selected] })}
-              title="Chaque vidéo devient un clip entier à habiller en lot : pas de transcription, d’analyse ni de découpe"
-            >
-              {wholeMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Smartphone size={14} />}
-              Éditer comme clips{selected.size ? ` (${selected.size})` : ''}
-            </button>
-            <button className="icon-button" onClick={stopSelecting} aria-label="Annuler la sélection" title="Annuler">
-              <X size={14} />
-            </button>
-          </div>
+        }
+      >
+        {current && !q && (
+          <BulkButton
+            disabled={wholeMutation.isPending || !total}
+            onClick={() => {
+              if (window.confirm(`Éditer les ${total} vidéos de « ${current.path} » comme clips (sans analyse ni découpe) ?`)) wholeMutation.mutate({ folder: current.id })
+            }}
+            title="Toutes les vidéos de ce dossier, pas seulement cette page"
+          >
+            Tout le dossier ({total}) comme clips
+          </BulkButton>
+        )}
+        <BulkButton
+          icon={Smartphone}
+          primary
+          disabled={!selection.size}
+          busy={wholeMutation.isPending}
+          onClick={() => wholeMutation.mutate({ videoIds: selection.ids })}
+          title="Chaque vidéo devient un clip entier à habiller en lot : pas de transcription, d’analyse ni de découpe"
+        >
+          Éditer comme clips{selection.size ? ` (${selection.size})` : ''}
+        </BulkButton>
+        <div className="flex items-center gap-1">
+          <select className="input h-8 w-44 py-0 text-xs" value={moveTarget} onChange={(e) => setMoveTarget(e.target.value)} aria-label="Dossier de destination">
+            <option value="">Déplacer vers…</option>
+            <option value="none">Aucun dossier</option>
+            {folders.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.path}
+              </option>
+            ))}
+          </select>
+          <BulkButton
+            icon={FolderIcon}
+            disabled={!selection.size || !moveTarget}
+            busy={bulkMutation.isPending && bulkMutation.variables?.action === 'move'}
+            onClick={() => bulkMutation.mutate({ action: 'move', folder: moveTarget === 'none' ? null : Number(moveTarget) })}
+          >
+            Déplacer
+          </BulkButton>
         </div>
-      )}
+        <BulkButton
+          icon={Trash2}
+          danger
+          disabled={!selection.size}
+          busy={bulkMutation.isPending && bulkMutation.variables?.action === 'delete'}
+          onClick={() =>
+            window.confirm(`Supprimer ${selection.size} vidéo(s), leurs clips et leurs fichiers ?`) && bulkMutation.mutate({ action: 'delete' })
+          }
+        >
+          Supprimer
+        </BulkButton>
+      </SelectionBar>
 
       {pages > 1 && (
         <div className="mt-6 flex items-center justify-center gap-2 text-sm">

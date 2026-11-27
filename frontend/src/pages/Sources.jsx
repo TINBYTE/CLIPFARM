@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, Folder as FolderIcon, AtSign, KeyRound, Link2, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
 import {
+  sourceBulkAction,
   createSource,
   deleteSource,
   fetchFolders,
@@ -14,6 +15,7 @@ import {
 } from '../api/videos'
 import { EmptyState, Modal, PageHeader, formatDate, useToast } from '../components/ui'
 import { cn } from '../lib/utils'
+import { BulkButton, SelectToggle, SelectionBar, useSelection } from '../components/Selection'
 
 const errorText = (error, fallback) => error?.response?.data?.error || fallback
 
@@ -114,6 +116,7 @@ export default function Sources() {
   const queryClient = useQueryClient()
   const { notify } = useToast()
   const [dialog, setDialog] = useState(null) // { source? }
+  const selection = useSelection()
   const sourcesQuery = useQuery({
     queryKey: ['sources'],
     queryFn: fetchSources,
@@ -148,6 +151,16 @@ export default function Sources() {
     },
     onError: (error) => notify(errorText(error, 'Synchronisation impossible.'), 'error'),
   })
+  const bulk = useMutation({
+    mutationFn: ({ action }) => sourceBulkAction(action, selection.ids),
+    onSuccess: (data, { action }) => {
+      const skipped = data.skipped ? ` ${data.skipped} déjà en cours, ignoré(s).` : ''
+      notify(action === 'sync' ? `${data.done} compte(s) en file : synchronisés l’un après l’autre.${skipped}` : `${data.done} compte(s) retiré(s) (leurs vidéos restent).${skipped}`, 'success')
+      if (action === 'delete') selection.clear()
+      refresh()
+    },
+    onError: (error) => notify(errorText(error, 'Action impossible.'), 'error'),
+  })
   const remove = useMutation({
     mutationFn: (source) => deleteSource(source.id),
     onSuccess: () => {
@@ -159,6 +172,7 @@ export default function Sources() {
   return (
     <div>
       <PageHeader title="Comptes" subtitle="Télécharge automatiquement les vidéos de tes profils Instagram">
+        {sources.length > 1 && <SelectToggle selection={selection} title="Synchroniser ou retirer plusieurs comptes en une fois" />}
         <button className="action-button-primary" onClick={() => setDialog({})}>
           <Plus size={15} /> Ajouter un compte
         </button>
@@ -175,7 +189,14 @@ export default function Sources() {
           {sources.map((source) => {
             const syncing = source.status === 'syncing'
             return (
-              <article key={source.id} className="card flex flex-wrap items-center gap-4 p-4">
+              <article
+                key={source.id}
+                className={cn('card flex flex-wrap items-center gap-4 p-4', selection.selecting && 'cursor-pointer', selection.has(source.id) && 'border-zinc-900 ring-2 ring-zinc-900')}
+                onClick={selection.selecting ? () => selection.toggle(source.id) : undefined}
+              >
+                {selection.selecting && (
+                  <input type="checkbox" checked={selection.has(source.id)} onChange={() => selection.toggle(source.id)} onClick={(e) => e.stopPropagation()} aria-label={`Sélectionner @${source.username}`} />
+                )}
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 via-rose-500 to-fuchsia-600 text-white">
                   <AtSign size={18} />
                 </div>
@@ -221,6 +242,28 @@ export default function Sources() {
           })}
         </div>
       )}
+
+      <SelectionBar selection={selection} pageIds={sources.map((src) => src.id)}>
+        <BulkButton
+          icon={RefreshCw}
+          primary
+          disabled={!selection.size}
+          busy={bulk.isPending && bulk.variables?.action === 'sync'}
+          title="Les comptes sont synchronisés l’un après l’autre pour limiter le risque de blocage"
+          onClick={() => bulk.mutate({ action: 'sync' })}
+        >
+          Synchroniser{selection.size ? ` (${selection.size})` : ''}
+        </BulkButton>
+        <BulkButton
+          icon={Trash2}
+          danger
+          disabled={!selection.size}
+          busy={bulk.isPending && bulk.variables?.action === 'delete'}
+          onClick={() => window.confirm(`Ne plus suivre ${selection.size} compte(s) ? Les vidéos déjà téléchargées restent.`) && bulk.mutate({ action: 'delete' })}
+        >
+          Retirer
+        </BulkButton>
+      </SelectionBar>
 
       <p className="mt-6 text-xs text-zinc-400">
         Instagram limite les téléchargements automatiques : les vidéos arrivent lentement (quelques secondes de pause entre chaque) pour limiter le risque de blocage du compte connecté.

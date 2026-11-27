@@ -25,6 +25,7 @@ import {
 import { cancelVideoProcess, deleteVideo, fetchMoments, fetchVideo, fetchVideoClips, fetchVideoStatus, mediaUrl, runVideoStep } from '../api/videos'
 import { createWholeClip, deleteClip, regenerateClipMetadata } from '../api/clips'
 import ClipCard from '../components/ClipCard'
+import { ClipBulkActions, SelectionBar, useSelection } from '../components/Selection'
 import StatusBadge from '../components/StatusBadge'
 import TranscriptionPanel from '../components/TranscriptionPanel'
 import MomentPicker from '../components/MomentPicker'
@@ -131,6 +132,7 @@ export default function VideoDetail() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { notify } = useToast()
+  const clipSelection = useSelection()
   const sourceRef = useRef(null)
 
   const [options, setOptionsState] = useState(() => ({ ...DEFAULT_OPTIONS, ...readStored(OPTIONS_KEY, {}) }))
@@ -369,6 +371,14 @@ export default function VideoDetail() {
           <section>
             <div className="mb-3 flex items-center justify-between">
               <h2 className="section-title">Clips</h2>
+              {clips.length > 1 && (
+                <button
+                  className={cn('ml-auto mr-3 text-xs font-medium', clipSelection.selecting ? 'text-zinc-900' : 'text-zinc-500 hover:text-zinc-900')}
+                  onClick={() => (clipSelection.selecting ? clipSelection.stop() : clipSelection.start())}
+                >
+                  {clipSelection.selecting ? 'Terminer la sélection' : 'Sélectionner'}
+                </button>
+              )}
               {clips.length > 0 && (
                 <Link to={`/clips?video=${id}&state=`} className="text-xs font-medium text-zinc-500 hover:text-zinc-900">
                   Ouvrir dans la bibliothèque
@@ -399,10 +409,16 @@ export default function VideoDetail() {
                       window.setTimeout(refreshAll, 3000)
                     }}
                     onDelete={(c) => window.confirm('Supprimer ce clip ?') && deleteClipMutation.mutate(c.id)}
+                    selectable={clipSelection.selecting}
+                    selected={clipSelection.has(clip.id)}
+                    onToggleSelect={clipSelection.toggle}
                   />
                 ))}
               </div>
             )}
+            <SelectionBar selection={clipSelection} pageIds={clips.map((c) => c.id)}>
+              <ClipBulkActions selection={clipSelection} notify={notify} onDone={refreshAll} />
+            </SelectionBar>
           </section>
 
           {/* Pipeline */}

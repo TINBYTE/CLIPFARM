@@ -45,3 +45,7 @@ export const updateClipWindow = (id, start, end) => client.patch(`/videos/clips/
 
 /** Un clip = la vidéo entière (vidéos déjà verticales : on passe directement à l'habillage). */
 export const createWholeClip = (videoId) => client.post(`/videos/${videoId}/clips/whole/`).then((r) => r.data)
+
+/** Actions groupées : action = 'delete' | 'deploy' | 'undeploy' | 'regenerate'. */
+export const clipBulkAction = (action, ids) => client.post('/videos/clips/bulk/', { action, ids }).then((r) => r.data)
+export const clipsZipUrl = (ids) => `${client.defaults.baseURL}/videos/clips/zip/?ids=${ids.join(',')}`

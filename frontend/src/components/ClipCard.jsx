@@ -6,6 +6,8 @@ import { mediaUrl } from '../api/videos'
 import { downloadClipUrl } from '../api/clips'
 import { ClipFileName, DeployToggle } from './ClipDeploy'
 import { formatDuration } from './ui'
+import { SelectBox } from './Selection'
+import { cn } from '../lib/utils'
 
 const clipState = (clip) => (clip.status === 'rendering' ? 'rendering' : clip.status === 'error' ? 'error' : clip.is_rendered ? 'rendered' : 'cut')
 
@@ -13,7 +15,7 @@ const clipState = (clip) => (clip.status === 'rendering' ? 'rendering' : clip.st
  * Carte de clip : vidéo 9:16, titre, hashtags copiables (A3-23),
  * téléchargement direct sans nouvel onglet (A3-22), accès à l'éditeur.
  */
-export default function ClipCard({ clip, index, videoId, onRegenerate, onDelete }) {
+export default function ClipCard({ clip, index, videoId, onRegenerate, onDelete, selectable = false, selected = false, onToggleSelect }) {
   const [copied, setCopied] = useState(false)
   const src = mediaUrl(clip.video_url)
   const hashtags = Array.isArray(clip.ai_hashtags) ? clip.ai_hashtags : []
@@ -30,8 +32,15 @@ export default function ClipCard({ clip, index, videoId, onRegenerate, onDelete 
   }
 
   return (
-    <article className="card group flex flex-col overflow-hidden">
+    <article className={cn('card group flex flex-col overflow-hidden', selectable && selected && 'border-zinc-900 ring-2 ring-zinc-900')}>
       <div className="relative aspect-[9/16] w-full bg-zinc-100">
+        {selectable && (
+          <>
+            {/* En mode sélection : un clic sur la vidéo coche la carte (pas de lecture). */}
+            <button type="button" className="absolute inset-0 z-[5] cursor-pointer" onClick={() => onToggleSelect?.(clip.id)} aria-label="Sélectionner ce clip" />
+            <SelectBox checked={selected} onChange={() => onToggleSelect?.(clip.id)} label={`Sélectionner ${clip.ai_title || 'le clip'}`} className="left-auto right-2 top-9" />
+          </>
+        )}
         {src ? (
           <video src={`${src}#t=0.5`} controls preload="metadata" className="h-full w-full bg-black object-contain" />
         ) : (

@@ -1,11 +1,13 @@
-import React from 'react'
-import { useSearchParams } from 'react-router-dom'
+import React, { useMemo } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clapperboard, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Clapperboard, ChevronLeft, ChevronRight, Download, Folder as FolderIcon, Loader2, Paintbrush } from 'lucide-react'
 import client from '../api/client'
-import { fetchVideos } from '../api/videos'
+import { fetchFolders, fetchVideos, folderClipsZipUrl } from '../api/videos'
+import { cn } from '../lib/utils'
 import { deleteClip, regenerateClipMetadata } from '../api/clips'
 import ClipCard from '../components/ClipCard'
+import { ClipBulkActions, SelectToggle, SelectionBar, useSelection } from '../components/Selection'
 import { EmptyState, ErrorState, PageHeader, useToast } from '../components/ui'
 
 const PAGE_SIZE = 20
@@ -19,15 +21,21 @@ const STATES = [
 
 /**
  * Bibliothèque globale des clips. Filtres conservés dans l'URL (A3-13) :
- * /clips?state=ready&video=<id>&page=2
+ * /clips?state=ready&video=<id>&page=2 ; rangés par dossier (?folder=<id>) ou tout à plat (?view=all).
  */
 export default function Clips() {
   const [params, setParams] = useSearchParams()
   const state = params.get('state') ?? 'ready'
   const videoId = params.get('video') || ''
+  const showAll = params.get('view') === 'all'
+  const flat = showAll || Boolean(videoId)
+  const folderId = params.get('folder') ? Number(params.get('folder')) : null
   const page = Math.max(1, Number(params.get('page')) || 1)
   const queryClient = useQueryClient()
   const { notify } = useToast()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const selection = useSelection()
 
   const setFilter = (key, value) =>
     setParams((p) => {
@@ -38,11 +46,56 @@ export default function Clips() {
       return next
     })
 
-  const videosQuery = useQuery({ queryKey: ['videos', 'list', 1], queryFn: () => fetchVideos(1) })
+  const goFolder = (id) =>
+    setParams((p) => {
+      const next = new URLSearchParams(p)
+      ;['folder', 'page', 'video', 'view'].forEach((k) => next.delete(k))
+      if (id) next.set('folder', String(id))
+      return next
+    })
+
+  const foldersQuery = useQuery({ queryKey: ['folders'], queryFn: fetchFolders })
+  const countsQuery = useQuery({
+    queryKey: ['clips', 'folder-counts', state],
+    queryFn: () => client.get('/videos/clips/folder-counts/', { params: { state: state || undefined } }).then((r) => r.data),
+  })
+  const folders = useMemo(() => foldersQuery.data || [], [foldersQuery.data])
+  const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
+  const current = folderId ? byId.get(folderId) : null
+  const breadcrumb = useMemo(() => {
+    const chain = []
+    let node = current
+    while (node && chain.length < 50) {
+      chain.unshift(node)
+      node = node.parent ? byId.get(node.parent) : null
+    }
+    return chain
+  }, [current, byId])
+  // Clips d'un dossier et de tous ses sous-dossiers (pour les cartes).
+  const totalIn = useMemo(() => {
+    const counts = countsQuery.data || {}
+    const memo = new Map()
+    const sum = (id) => {
+      if (memo.has(id)) return memo.get(id)
+      memo.set(id, 0)
+      const value = (counts[String(id)] || 0) + folders.filter((f) => f.parent === id).reduce((acc, f) => acc + sum(f.id), 0)
+      memo.set(id, value)
+      return value
+    }
+    return sum
+  }, [countsQuery.data, folders])
+  const children = flat ? [] : folders.filter((f) => (f.parent ?? null) === (folderId ?? null) && totalIn(f.id) > 0)
+
+  const videosQuery = useQuery({
+    queryKey: ['videos', 'list', 1, showAll ? 'all' : folderId || 'root', ''],
+    queryFn: () => fetchVideos(1, { folder: showAll ? undefined : folderId || 'root' }),
+  })
   const clipsQuery = useQuery({
-    queryKey: ['clips', 'library', state, videoId, page],
+    queryKey: ['clips', 'library', state, videoId, page, flat ? 'all' : folderId || 'root'],
     queryFn: () =>
-      client.get('/videos/clips/', { params: { state: state || undefined, video: videoId || undefined, page } }).then((r) => r.data),
+      client
+        .get('/videos/clips/', { params: { state: state || undefined, video: videoId || undefined, folder: flat ? undefined : folderId || 'root', page } })
+        .then((r) => r.data),
     refetchInterval: (q) => ((q.state.data?.results || []).some((c) => c.status === 'rendering') ? 3000 : false),
     placeholderData: (previous) => previous,
   })
@@ -50,6 +103,8 @@ export default function Clips() {
   const clips = clipsQuery.data?.results || []
   const total = clipsQuery.data?.count ?? 0
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  // Par dossier : total du dossier et de ses sous-dossiers.
+  const shownTotal = flat ? total : current ? totalIn(current.id) : Object.values(countsQuery.data || {}).reduce((a, b) => a + b, 0)
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['clips'] })
@@ -65,6 +120,20 @@ export default function Clips() {
     },
   })
 
+  // Tous les clips affichés (toutes les pages) -> éditeur en lot.
+  const editAllMutation = useMutation({
+    mutationFn: () =>
+      client
+        .get('/videos/clips/', { params: { ids_only: 1, state: state || undefined, video: videoId || undefined, folder: flat ? undefined : folderId || 'root' } })
+        .then((r) => r.data.ids || []),
+    onSuccess: (ids) => {
+      if (!ids.length) return notify('Aucun clip à éditer.', 'info')
+      if (ids.length >= 500) notify('Les 500 premiers clips sont ouverts.', 'info')
+      navigate(`/editor?clips=${ids.join(',')}&back=${encodeURIComponent(location.pathname + location.search)}`)
+    },
+    onError: () => notify('Impossible d’ouvrir l’éditeur en lot.', 'error'),
+  })
+
   const onRegenerate = async (clip) => {
     try {
       await regenerateClipMetadata(clip.id)
@@ -77,14 +146,43 @@ export default function Clips() {
 
   return (
     <div>
-      <PageHeader title="Clips" subtitle={`${total} clip${total > 1 ? 's' : ''}`}>
-        <div className="segmented" role="group" aria-label="État des clips">
-          {STATES.map((s) => (
-            <button key={s.value} aria-pressed={state === s.value} onClick={() => setFilter('state', s.value)}>
-              {s.label}
-            </button>
-          ))}
-        </div>
+      <PageHeader
+        title={!showAll && current ? current.name : 'Clips'}
+        subtitle={`${shownTotal} clip${shownTotal > 1 ? 's' : ''}${children.length ? ` · ${children.length} dossier${children.length > 1 ? 's' : ''}` : ''}`}
+        eyebrow={
+          !showAll && (
+            <nav className="mb-1 flex flex-wrap items-center gap-1 text-xs text-zinc-500" aria-label="Dossiers">
+              <button className="rounded px-1 hover:text-zinc-900" onClick={() => goFolder(null)}>
+                Tous les dossiers
+              </button>
+              {breadcrumb.map((f) => (
+                <React.Fragment key={f.id}>
+                  <ChevronRight size={12} className="text-zinc-300" />
+                  <button className={cn('rounded px-1 hover:text-zinc-900', f.id === folderId && 'font-medium text-zinc-900')} onClick={() => goFolder(f.id)}>
+                    {f.name}
+                  </button>
+                </React.Fragment>
+              ))}
+            </nav>
+          )
+        }
+      >
+        <SelectToggle selection={selection} />
+        {total > 0 && (
+          <button
+            className="action-button-primary"
+            onClick={() => editAllMutation.mutate()}
+            disabled={editAllMutation.isPending}
+            title="Modifier tous ces clips à la fois (format, sous-titres, titre, musique, effets…) puis les rendre en lot"
+          >
+            {editAllMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Paintbrush size={14} />} Éditer tous ({total})
+          </button>
+        )}
+        {!showAll && current && (
+          <a className="action-button-secondary" href={folderClipsZipUrl(current.id)} download title="Télécharger les clips rendus de ce dossier et de ses sous-dossiers (.zip)">
+            <Download size={14} /> Clips (.zip)
+          </a>
+        )}
         <select className="input w-60" value={videoId} onChange={(e) => setFilter('video', e.target.value || null)} aria-label="Vidéo">
           <option value="">Toutes les vidéos</option>
           {(videosQuery.data?.results || []).map((v) => (
@@ -95,7 +193,37 @@ export default function Clips() {
         </select>
       </PageHeader>
 
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <div className="segmented" role="group" aria-label="Affichage">
+            <button aria-pressed={!showAll} onClick={() => goFolder(folderId)}>Par dossier</button>
+            <button aria-pressed={showAll} onClick={() => setParams({ view: 'all', state })}>Tout</button>
+          </div>
+          <div className="segmented" role="group" aria-label="État des clips">
+            {STATES.map((s) => (
+              <button key={s.value} aria-pressed={state === s.value} onClick={() => setFilter('state', s.value)}>
+                {s.label}
+              </button>
+            ))}
+          </div>
+      </div>
+
       {clipsQuery.isError && <ErrorState error={clipsQuery.error} onRetry={clipsQuery.refetch} />}
+
+      {children.length > 0 && (
+        <div className="mb-6 grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
+          {children.map((folder) => (
+            <button key={folder.id} type="button" className="card flex items-center gap-3 p-3 text-left transition hover:border-zinc-300" onClick={() => goFolder(folder.id)}>
+              <FolderIcon size={20} className="shrink-0 text-amber-500" fill="currentColor" fillOpacity={0.2} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium text-zinc-900">{folder.name}</div>
+                <div className="text-[11px] text-zinc-500">
+                  {totalIn(folder.id)} clip{totalIn(folder.id) > 1 ? 's' : ''}
+                </div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
 
       {clipsQuery.isLoading ? (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
@@ -103,7 +231,7 @@ export default function Clips() {
             <div key={i} className="skeleton aspect-[9/16]" />
           ))}
         </div>
-      ) : clips.length === 0 ? (
+      ) : clips.length === 0 && children.length > 0 ? null : clips.length === 0 ? (
         <EmptyState icon={Clapperboard} title={state === 'ready' ? 'Aucun clip prêt' : 'Aucun clip'}>
           {state === 'ready'
             ? 'Les clips apparaissent ici une fois rendus en vertical. Lance « Tout lancer » depuis une vidéo.'
@@ -118,6 +246,9 @@ export default function Clips() {
                 videoId={clip.video}
                 onRegenerate={onRegenerate}
                 onDelete={(c) => window.confirm('Supprimer ce clip ?') && deleteMutation.mutate(c.id)}
+                selectable={selection.selecting}
+                selected={selection.has(clip.id)}
+                onToggleSelect={selection.toggle}
               />
               {!videoId && clip.video_title && (
                 <button className="mt-1.5 block w-full truncate px-1 text-left text-[11px] text-zinc-400 hover:text-zinc-700" onClick={() => setFilter('video', String(clip.video))}>
@@ -128,6 +259,10 @@ export default function Clips() {
           ))}
         </div>
       )}
+
+      <SelectionBar selection={selection} pageIds={clips.map((c) => c.id)}>
+        <ClipBulkActions selection={selection} notify={notify} onDone={invalidate} />
+      </SelectionBar>
 
       {pages > 1 && (
         <div className="mt-6 flex items-center justify-center gap-2 text-sm">

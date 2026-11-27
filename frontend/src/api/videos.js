@@ -68,3 +68,8 @@ export const uploadInstagramCookies = (file) => {
   form.append('file', file)
   return client.post('/videos/sources/cookies/', form).then((r) => r.data)
 }
+
+/** Actions groupées sur les vidéos : 'delete' ou 'move' (folder = id ou null). */
+export const videoBulkAction = (action, ids, extra = {}) => client.post('/videos/bulk/', { action, ids, ...extra }).then((r) => r.data)
+/** Actions groupées sur les comptes : 'sync' (l'un après l'autre) ou 'delete'. */
+export const sourceBulkAction = (action, ids) => client.post('/videos/sources/bulk/', { action, ids }).then((r) => r.data)

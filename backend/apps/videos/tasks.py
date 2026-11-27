@@ -1339,9 +1339,12 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
         clip.save()
         return {'error': 'source missing'}
 
-    out_dir = Path(settings.MEDIA_ROOT) / 'videos' / 'rendered' / (clip.video.video_id or str(clip.video.id))
+    # Rendus rangés selon l'arborescence des dossiers de vidéos (un dossier par groupe).
+    from .rendered_paths import cleanup_empty_dirs, is_rendered_file, rendered_path
+    previous_render = Path(clip.file_path) if clip.file_path and is_rendered_file(clip.file_path) else None
+    out_path = rendered_path(clip)
+    out_dir = out_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f'rendered_{clip.pk}.mp4'
 
     # Déjà rendu et aucun nouveau réglage à appliquer : rien à refaire.
     if src.parent == out_dir and not clip_edit_id and src.exists():
@@ -1442,6 +1445,14 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
         clip.status = 'rendered'
         clip.rendered_at = timezone.now()
         clip.save()
+
+        # Ancien rendu rangé ailleurs (ancienne convention, dossier changé) : on le retire.
+        try:
+            if previous_render and previous_render.exists() and previous_render.resolve() != out_path.resolve():
+                previous_render.unlink()
+                cleanup_empty_dirs(previous_render.parent)
+        except Exception:
+            logger.warning('Ancien rendu non supprimé : %s', previous_render)
 
         # delete source clip to save space only if requested and it is not inside the rendered output dir
         try:

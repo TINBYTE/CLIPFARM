@@ -192,7 +192,11 @@ class VideoDetailView(generics.RetrieveUpdateAPIView):
     def update(self, request, *args, **kwargs):
         kwargs['partial'] = True
         super().update(request, *args, **kwargs)
-        return Response(VideoSerializer(self.get_object()).data)
+        video = self.get_object()
+        if 'folder' in request.data:
+            from .rendered_paths import relocate_videos
+            relocate_videos([video])  # les rendus suivent la vidéo dans son nouveau dossier
+        return Response(VideoSerializer(video).data)
 
 
 def _folders_with_counts():
@@ -244,11 +248,15 @@ class FolderDetailView(APIView):
         serializer = FolderSerializer(folder, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        # Renommé / déplacé : les rendus de ses vidéos (et sous-dossiers) suivent.
+        from .rendered_paths import relocate_videos
+        relocate_videos(Video.objects.filter(folder_id__in=folder.descendant_ids()))
         return Response(FolderSerializer(_folders_with_counts().get(pk=pk)).data)
 
     def delete(self, request, pk):
         from django.db import transaction
         folder = get_object_or_404(Folder, pk=pk)
+        affected = list(Video.objects.filter(folder_id__in=folder.descendant_ids()).values_list('pk', flat=True))
         with transaction.atomic():
             Video.objects.filter(folder=folder).update(folder=folder.parent)
             for child in folder.children.all():
@@ -258,6 +266,8 @@ class FolderDetailView(APIView):
                 child.name, child.parent = name, folder.parent
                 child.save(update_fields=['name', 'parent'])
             folder.delete()
+        from .rendered_paths import relocate_videos
+        relocate_videos(Video.objects.filter(pk__in=affected))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -660,31 +670,37 @@ class VideoClipsListView(generics.ListAPIView):
 @method_decorator(csrf_exempt, name='dispatch')
 class VideoDeleteView(APIView):
     def delete(self, request, pk):
-        video = get_object_or_404(Video, pk=pk)
-
-        clip_paths = [Path(clip.file_path) for clip in video.clips.exclude(file_path='') if clip.file_path]
-        downloads_path = Path(video.downloads_path) if video.downloads_path else None
-        transcript_path = None
-        if video.metadata and video.metadata.get('transcript_path'):
-            transcript_path = Path(video.metadata['transcript_path'])
-        rendered_dir = Path(video.downloads_path).parent.parent / 'rendered' / (video.video_id or str(video.pk)) if video.downloads_path else None
-        # A2-26 : dossiers partagés avec une autre fiche de la même vidéo -> on les garde.
-        if video.video_id and Video.objects.filter(video_id=video.video_id).exclude(pk=video.pk).exists():
-            downloads_path = transcript_path = rendered_dir = None
-
-        for clip_path in clip_paths:
-            if clip_path.exists():
-                clip_path.unlink()
-
-        if rendered_dir and rendered_dir.exists():
-            shutil.rmtree(rendered_dir, ignore_errors=True)
-        if transcript_path and transcript_path.exists():
-            shutil.rmtree(transcript_path, ignore_errors=True)
-        if downloads_path and downloads_path.exists():
-            shutil.rmtree(downloads_path, ignore_errors=True)
-
-        video.delete()
+        delete_video_files(get_object_or_404(Video, pk=pk))
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def delete_video_files(video):
+    """Supprime la vidéo, ses clips et leurs fichiers (sources, transcription, rendus)."""
+    from .rendered_paths import cleanup_empty_dirs
+
+    clip_paths = [Path(clip.file_path) for clip in video.clips.exclude(file_path='') if clip.file_path]
+    downloads_path = Path(video.downloads_path) if video.downloads_path else None
+    transcript_path = None
+    if video.metadata and video.metadata.get('transcript_path'):
+        transcript_path = Path(video.metadata['transcript_path'])
+    rendered_dir = Path(video.downloads_path).parent.parent / 'rendered' / (video.video_id or str(video.pk)) if video.downloads_path else None
+    # A2-26 : dossiers partagés avec une autre fiche de la même vidéo -> on les garde.
+    if video.video_id and Video.objects.filter(video_id=video.video_id).exclude(pk=video.pk).exists():
+        downloads_path = transcript_path = rendered_dir = None
+
+    for clip_path in clip_paths:
+        if clip_path.exists():
+            clip_path.unlink()
+            cleanup_empty_dirs(clip_path.parent)
+
+    if rendered_dir and rendered_dir.exists():
+        shutil.rmtree(rendered_dir, ignore_errors=True)
+    if transcript_path and transcript_path.exists():
+        shutil.rmtree(transcript_path, ignore_errors=True)
+    if downloads_path and downloads_path.exists():
+        shutil.rmtree(downloads_path, ignore_errors=True)
+
+    video.delete()
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -747,6 +763,30 @@ class VideoStepActionView(APIView):
         return Response({'step': step, 'mode': 'thread'}, status=status.HTTP_202_ACCEPTED)
 
 
+def filter_clip_state(qs, state):
+    from django.db.models import Q
+    rendered = Q(rendered_at__isnull=False) | Q(file_path__contains='rendered')
+    if state == 'ready':
+        return qs.filter(rendered)
+    if state == 'pending':
+        return qs.exclude(rendered)
+    if state == 'to_deploy':
+        return qs.filter(rendered, deployed_at__isnull=True)
+    if state == 'deployed':
+        return qs.filter(deployed_at__isnull=False)
+    return qs
+
+
+class ClipFolderCountsView(APIView):
+    """GET ?state= : nombre de clips par dossier de vidéo (direct), clé 'root' = hors dossier."""
+
+    def get(self, request):
+        from django.db.models import Count
+        qs = filter_clip_state(Clip.objects.all(), request.query_params.get('state'))
+        rows = qs.values('video__folder_id').annotate(n=Count('id'))
+        return Response({str(r['video__folder_id'] or 'root'): r['n'] for r in rows})
+
+
 class ClipListView(generics.ListAPIView):
     """Bibliothèque de tous les clips (A3-14). Filtres : ?video=<uuid>, ?state=ready|pending|to_deploy|deployed."""
     serializer_class = ClipSerializer
@@ -761,17 +801,12 @@ class ClipListView(generics.ListAPIView):
         video = self.request.query_params.get('video')
         if video:
             qs = qs.filter(video__pk=video)
-        state = self.request.query_params.get('state')
-        rendered = Q(rendered_at__isnull=False) | Q(file_path__contains='rendered')
-        if state == 'ready':
-            qs = qs.filter(rendered)
-        elif state == 'pending':
-            qs = qs.exclude(rendered)
-        elif state == 'to_deploy':
-            qs = qs.filter(rendered, deployed_at__isnull=True)
-        elif state == 'deployed':
-            qs = qs.filter(deployed_at__isnull=False)
-        return qs
+        folder = self.request.query_params.get('folder')
+        if folder == 'root':
+            qs = qs.filter(video__folder__isnull=True)
+        elif folder and folder.isdigit():
+            qs = qs.filter(video__folder_id=int(folder))  # clips des vidéos rangées directement ici
+        return filter_clip_state(qs, self.request.query_params.get('state'))
 
     def _ids(self):
         raw = self.request.query_params.get('ids')
@@ -785,6 +820,10 @@ class ClipListView(generics.ListAPIView):
         return super().paginate_queryset(queryset)
 
     def list(self, request, *args, **kwargs):
+        if request.query_params.get('ids_only'):
+            # Tous les id des clips filtrés (toutes pages) : édition en lot depuis la bibliothèque.
+            ids = list(self.filter_queryset(self.get_queryset()).order_by('video__created_at', 'moment__rank', 'pk').values_list('pk', flat=True)[:500])
+            return Response({'ids': ids})
         response = super().list(request, *args, **kwargs)
         if self._ids() is not None:
             response.data = {'count': len(response.data), 'results': response.data}
@@ -804,17 +843,123 @@ class ClipDetailView(generics.RetrieveUpdateAPIView):
         return super().partial_update(request, *args, **kwargs)
 
     def delete(self, request, *args, **kwargs):
-        clip = self.get_object()
-        clip_path = Path(clip.file_path) if clip.file_path else None
-        # Clip « vidéo entière » pas encore rendu : son fichier EST la vidéo source.
-        source_file = (clip.metadata or {}).get('source_file')
-        if clip_path and source_file and Path(source_file) == clip_path:
-            clip_path = None
-        if clip_path and clip_path.exists():
-            clip_path.unlink()
-            _cleanup_empty_parent(clip_path.parent)
-        clip.delete()
+        delete_clip_file(self.get_object())
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def delete_clip_file(clip):
+    clip_path = Path(clip.file_path) if clip.file_path else None
+    # Clip « vidéo entière » pas encore rendu : son fichier EST la vidéo source.
+    source_file = (clip.metadata or {}).get('source_file')
+    if clip_path and source_file and Path(source_file) == clip_path:
+        clip_path = None
+    if clip_path and clip_path.exists():
+        clip_path.unlink()
+        _cleanup_empty_parent(clip_path.parent)
+    clip.delete()
+
+
+def _ids_from(request, limit=1000):
+    ids = request.data.get('ids') or []
+    return ids[:limit] if isinstance(ids, list) else []
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class VideoBulkView(APIView):
+    """POST {action: delete|move, ids: [...], folder?: id|null} : actions groupées sur les vidéos."""
+
+    def post(self, request):
+        import uuid
+        action, ids = request.data.get('action'), []
+        for raw in _ids_from(request):
+            try:
+                ids.append(uuid.UUID(str(raw)))
+            except ValueError:
+                continue
+        if not ids:
+            return Response({'error': 'Aucune vidéo sélectionnée.'}, status=status.HTTP_400_BAD_REQUEST)
+        videos = list(Video.objects.filter(pk__in=ids).select_related('folder'))
+        if action == 'delete':
+            busy = [v for v in videos if v.status in ('downloading', 'processing')]
+            for video in videos:
+                if video not in busy:
+                    delete_video_files(video)
+            return Response({'done': len(videos) - len(busy), 'skipped': len(busy)})
+        if action == 'move':
+            folder_id = request.data.get('folder') or None
+            folder = get_object_or_404(Folder, pk=folder_id) if folder_id else None
+            pks = [v.pk for v in videos]
+            Video.objects.filter(pk__in=pks).update(folder=folder)
+            from .rendered_paths import relocate_videos
+            relocate_videos(Video.objects.filter(pk__in=pks))
+            return Response({'done': len(pks), 'folder_path': folder.path if folder else ''})
+        return Response({'error': 'Action inconnue.'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class ClipBulkView(APIView):
+    """POST {action: delete|deploy|undeploy|regenerate, ids: [...]} : actions groupées sur les clips."""
+
+    def post(self, request):
+        action = request.data.get('action')
+        ids = [int(x) for x in _ids_from(request) if str(x).isdigit()]
+        clips = list(Clip.objects.filter(pk__in=ids).select_related('video'))
+        if not clips:
+            return Response({'error': 'Aucun clip sélectionné.'}, status=status.HTTP_400_BAD_REQUEST)
+        if action == 'delete':
+            busy = [c for c in clips if c.status == 'rendering']
+            for clip in clips:
+                if clip not in busy:
+                    delete_clip_file(clip)
+            return Response({'done': len(clips) - len(busy), 'skipped': len(busy)})
+        if action in ('deploy', 'undeploy'):
+            from django.utils import timezone as dj_timezone
+            value = dj_timezone.now() if action == "deploy" else None
+            done = Clip.objects.filter(pk__in=[c.pk for c in clips]).update(deployed_at=value)
+            return Response({'done': done})
+        if action == 'regenerate':
+            pks = [c.pk for c in clips]
+            if broker_is_available():
+                for pk in pks:
+                    generate_metadata_task.delay(pk)
+            else:
+                def run_all(items=tuple(pks)):
+                    for pk in items:
+                        try:
+                            generate_metadata_task.apply(args=(pk,))
+                        except Exception:
+                            logging.getLogger(__name__).exception('Métadonnées non régénérées pour le clip %s', pk)
+                threading.Thread(target=run_all, daemon=True).start()
+            return Response({'done': len(pks)}, status=status.HTTP_202_ACCEPTED)
+        return Response({'error': 'Action inconnue.'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ClipsZipView(APIView):
+    """GET ?ids=1,2,3 : les clips rendus choisis, en .zip (rangés par dossier de vidéo)."""
+
+    def get(self, request):
+        import tempfile
+        import zipfile
+        ids = [int(x) for x in (request.query_params.get('ids') or '').split(',') if x.strip().isdigit()][:1000]
+        clips = Clip.objects.filter(pk__in=ids).select_related('video__folder').order_by('video__created_at', 'pk')
+        tmp = tempfile.TemporaryFile()
+        count = 0
+        with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_STORED, allowZip64=True) as archive:
+            for clip in clips:
+                path = Path(clip.file_path) if clip.file_path else None
+                rendered = bool(clip.rendered_at) or '/rendered/' in (clip.file_path or '').replace(chr(92), '/')
+                if not (path and rendered and path.exists()):
+                    continue
+                folder = clip.video.folder.path if clip.video.folder_id else ''
+                archive.write(path, '/'.join(p for p in (folder, path.name) if p))
+                count += 1
+        if not count:
+            tmp.close()
+            return Response({'error': 'Aucun clip rendu dans la sélection.'}, status=status.HTTP_404_NOT_FOUND)
+        tmp.seek(0)
+        response = FileResponse(tmp, content_type='application/zip')
+        response['Content-Disposition'] = _attachment_header(f'clips-selection-{count}.zip', f'clips-selection-{count}.zip')
+        return response
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -1349,6 +1494,45 @@ def _start_sync(source, limit=None):
 
     SocialSource.objects.filter(pk=source.pk).update(status='syncing', message='Démarrage…')
     threading.Thread(target=run, daemon=True).start()
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class SourceBulkView(APIView):
+    """POST {action: sync|delete, ids: [...]} sur plusieurs comptes.
+
+    sync : les comptes passent l'un après l'autre (un seul téléchargement Instagram à la fois,
+    pour limiter le risque de blocage du compte connecté).
+    """
+
+    def post(self, request):
+        action = request.data.get('action')
+        ids = [int(x) for x in _ids_from(request) if str(x).isdigit()]
+        sources = list(SocialSource.objects.filter(pk__in=ids).order_by('username'))
+        if not sources:
+            return Response({'error': 'Aucun compte sélectionné.'}, status=status.HTTP_400_BAD_REQUEST)
+        idle = [src for src in sources if src.status != 'syncing']
+        if action == 'delete':
+            for source in idle:
+                (Path(settings.MEDIA_ROOT) / 'sources' / f'instagram-{source.pk}.sqlite3').unlink(missing_ok=True)
+                source.delete()
+            return Response({'done': len(idle), 'skipped': len(sources) - len(idle)})
+        if action == 'sync':
+            from .instagram_sync import sync_source
+            pks = [src.pk for src in idle]
+            SocialSource.objects.filter(pk__in=pks).update(status='syncing', message='En file d’attente…')
+
+            def run_queue(items=tuple(pks)):
+                for pk in items:
+                    try:
+                        SocialSource.objects.filter(pk=pk).update(message='Démarrage…')
+                        sync_source(pk)
+                    except Exception as exc:
+                        logger.exception('Synchronisation Instagram %s échouée', pk)
+                        SocialSource.objects.filter(pk=pk).update(status='error', message=str(exc)[:500])
+
+            threading.Thread(target=run_queue, daemon=True).start()
+            return Response({'done': len(pks), 'skipped': len(sources) - len(pks)}, status=status.HTTP_202_ACCEPTED)
+        return Response({'error': 'Action inconnue.'}, status=status.HTTP_400_BAD_REQUEST)
 
 
 def _resolve_source_folder(data, username):
