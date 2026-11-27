@@ -45,6 +45,7 @@ class VideoSerializer(serializers.ModelSerializer):
     moments_count = serializers.SerializerMethodField()
     clips_count = serializers.SerializerMethodField()
     segments_count = serializers.SerializerMethodField()
+    whole_clip_id = serializers.SerializerMethodField()
     video_url = serializers.SerializerMethodField()
     thumbnail = serializers.SerializerMethodField()
     duration = serializers.SerializerMethodField()
@@ -67,6 +68,7 @@ class VideoSerializer(serializers.ModelSerializer):
             'is_playlist', 'playlist_size', 'progress_percentage', 'downloaded_count',
             'celery_task_id', 'language', 'moments_count', 'clips_count', 'segments_count',
             'video_url', 'thumbnail', 'duration', 'captions_offset', 'folder', 'folder_path',
+            'whole_clip_id',
         ]
         read_only_fields = [
             'id', 'title', 'video_id', 'status', 'downloads_path', 'metadata',
@@ -125,6 +127,10 @@ class VideoSerializer(serializers.ModelSerializer):
 
     def get_segments_count(self, obj):
         return obj.segments.count()
+
+    def get_whole_clip_id(self, obj):
+        """Clip « vidéo entière » : la vidéo est traitée comme un clip à habiller."""
+        return obj.clips.filter(metadata__whole_video=True).values_list('pk', flat=True).first()
 
 
 from .models import Moment, Clip

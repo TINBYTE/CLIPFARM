@@ -48,6 +48,7 @@ export default function App() {
         <Route path="/videos" element={page(<Videos />)} />
         <Route path="/videos/:id" element={page(<VideoDetail />)} />
         <Route path="/videos/:videoId/editor" element={page(<ClipEditor />)} />
+        <Route path="/editor" element={page(<ClipEditor />)} />
         <Route path="/videos/:videoId/clips/batch-editor" element={<LegacyEditorRedirect />} />
         <Route path="/clips" element={page(<Clips />)} />
         <Route path="/sources" element={page(<Sources />)} />

@@ -755,6 +755,9 @@ class ClipListView(generics.ListAPIView):
     def get_queryset(self):
         from django.db.models import Q
         qs = Clip.objects.select_related('video', 'moment').order_by('-created_at')
+        ids = self._ids()
+        if ids is not None:
+            return qs.filter(pk__in=ids)
         video = self.request.query_params.get('video')
         if video:
             qs = qs.filter(video__pk=video)
@@ -769,6 +772,23 @@ class ClipListView(generics.ListAPIView):
         elif state == 'deployed':
             qs = qs.filter(deployed_at__isnull=False)
         return qs
+
+    def _ids(self):
+        raw = self.request.query_params.get('ids')
+        if raw is None:
+            return None
+        return [int(x) for x in raw.split(',') if x.strip().isdigit()][:500]
+
+    def paginate_queryset(self, queryset):
+        if self._ids() is not None:
+            return None
+        return super().paginate_queryset(queryset)
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        if self._ids() is not None:
+            response.data = {'count': len(response.data), 'results': response.data}
+        return response
 
 
 class ClipDetailView(generics.RetrieveUpdateAPIView):
@@ -786,6 +806,10 @@ class ClipDetailView(generics.RetrieveUpdateAPIView):
     def delete(self, request, *args, **kwargs):
         clip = self.get_object()
         clip_path = Path(clip.file_path) if clip.file_path else None
+        # Clip « vidéo entière » pas encore rendu : son fichier EST la vidéo source.
+        source_file = (clip.metadata or {}).get('source_file')
+        if clip_path and source_file and Path(source_file) == clip_path:
+            clip_path = None
         if clip_path and clip_path.exists():
             clip_path.unlink()
             _cleanup_empty_parent(clip_path.parent)
@@ -1033,7 +1057,7 @@ class ClipEditDetailView(generics.RetrieveUpdateAPIView):
 class ClipEditBatchUpdateView(APIView):
     """Batch update edit settings for multiple clips."""
     
-    def patch(self, request, video_id):
+    def patch(self, request, video_id=None):
         """Apply settings to multiple clips and trigger render.
         
         Expected request body:
@@ -1042,16 +1066,18 @@ class ClipEditBatchUpdateView(APIView):
             "settings": { ... }
         }
         """
-        video = get_object_or_404(Video, pk=video_id)
-        
         clip_ids = request.data.get('clip_ids', [])
         apply_all = request.data.get('all', False)
         settings_data = request.data.get('settings', {})
-        
-        if apply_all:
-            clips = video.clips.all()
+
+        if video_id is None:
+            # Lot multi-vidéos (vidéos habillées comme clips) : liste explicite.
+            if not clip_ids:
+                return Response({'error': 'Aucun clip choisi.'}, status=status.HTTP_400_BAD_REQUEST)
+            clips = Clip.objects.filter(pk__in=clip_ids).select_related('video')
         else:
-            clips = video.clips.filter(pk__in=clip_ids)
+            video = get_object_or_404(Video, pk=video_id)
+            clips = video.clips.all() if apply_all else video.clips.filter(pk__in=clip_ids)
         
         updated_count = 0
         render_count = 0
@@ -1520,36 +1546,78 @@ class VideoWholeClipView(APIView):
 
     def post(self, request, pk):
         video = get_object_or_404(Video, pk=pk)
-        source = find_media_file(video.downloads_path) if video.downloads_path else None
-        if not source:
-            return Response({'error': 'Télécharge d’abord la vidéo.'}, status=status.HTTP_400_BAD_REQUEST)
-        existing = video.clips.filter(metadata__whole_video=True).first()
-        if existing:
-            return Response({**ClipSerializer(existing).data, 'already_exists': True})
         try:
-            from .tasks import probe_media, resolve_ffmpeg_binary
-            info = probe_media(source, resolve_ffmpeg_binary())
-        except Exception:
-            info = {}
-        duration = float(info.get('duration') or (video.metadata or {}).get('duration') or 0)
-        if duration <= 0:
-            return Response({'error': 'Durée de la vidéo illisible.'}, status=status.HTTP_400_BAD_REQUEST)
-        width, height = info.get('width'), info.get('height')
-        clip = Clip.objects.create(
-            video=video,
-            file_path=str(source),
-            status='cut',
-            ai_title=(video.title or '')[:256],
-            metadata={
-                'whole_video': True,
-                'start_offset': 0.0,
-                'cut_duration': round(duration, 3),
-                'duration': round(duration, 3),
-                'source_file': str(source),
-                'source_duration': duration,
-                'source_width': width,
-                'source_height': height,
-                'vertical': bool(width and height and height > width),
-            },
-        )
+            clip, created = make_whole_clip(video)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        if not created:
+            return Response({**ClipSerializer(clip).data, 'already_exists': True})
         return Response(ClipSerializer(clip).data, status=status.HTTP_201_CREATED)
+
+
+class BulkWholeClipView(APIView):
+    """POST {video_ids: [...]} : chaque vidéo devient un clip entier, à habiller en lot.
+
+    Pour les vidéos déjà au format clip (Reels, TikTok, Facebook…) choisies à la main :
+    pas d'analyse ni de découpe. Les vidéos qui ont déjà leur clip entier le gardent.
+    """
+
+    def post(self, request):
+        ids = request.data.get('video_ids') or []
+        folder = request.data.get('folder')
+        if folder and not ids:
+            # « Tout le dossier » : toutes ses vidéos, pas seulement la page affichée.
+            ids = [str(pk) for pk in Video.objects.filter(folder_id=folder).order_by('-created_at').values_list('pk', flat=True)]
+        if not isinstance(ids, list) or not ids:
+            return Response({'error': 'Sélectionne au moins une vidéo.'}, status=status.HTTP_400_BAD_REQUEST)
+        videos = {str(v.pk): v for v in Video.objects.filter(pk__in=ids[:500])}
+        clips, skipped = [], []
+        for vid in ids[:500]:
+            video = videos.get(str(vid))
+            if not video:
+                skipped.append({'video': vid, 'title': '', 'error': 'Vidéo introuvable.'})
+                continue
+            try:
+                clip, created = make_whole_clip(video)
+            except ValueError as exc:
+                skipped.append({'video': str(video.pk), 'title': video.title or video.source_url, 'error': str(exc)})
+                continue
+            clips.append({'id': clip.pk, 'video': str(video.pk), 'created': created})
+        return Response({'clips': clips, 'skipped': skipped}, status=status.HTTP_200_OK)
+
+
+def make_whole_clip(video):
+    """(clip, créé ?) : le clip « vidéo entière » de cette vidéo. ValueError si impossible."""
+    existing = video.clips.filter(metadata__whole_video=True).first()
+    if existing:
+        return existing, False
+    source = find_media_file(video.downloads_path) if video.downloads_path else None
+    if not source:
+        raise ValueError('Vidéo pas encore téléchargée.')
+    try:
+        from .tasks import probe_media, resolve_ffmpeg_binary
+        info = probe_media(source, resolve_ffmpeg_binary())
+    except Exception:
+        info = {}
+    duration = float(info.get('duration') or (video.metadata or {}).get('duration') or 0)
+    if duration <= 0:
+        raise ValueError('Durée de la vidéo illisible.')
+    width, height = info.get('width'), info.get('height')
+    clip = Clip.objects.create(
+        video=video,
+        file_path=str(source),
+        status='cut',
+        ai_title=(video.title or '')[:256],
+        metadata={
+            'whole_video': True,
+            'start_offset': 0.0,
+            'cut_duration': round(duration, 3),
+            'duration': round(duration, 3),
+            'source_file': str(source),
+            'source_duration': duration,
+            'source_width': width,
+            'source_height': height,
+            'vertical': bool(width and height and height > width),
+        },
+    )
+    return clip, True

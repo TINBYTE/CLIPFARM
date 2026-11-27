@@ -194,7 +194,9 @@ export default function ClipPreview({
     audio.volume = Math.max(0, Math.min(1, Number(music?.volume ?? 0.25)))
     audio.muted = muted
     if (playing && musicSrc) {
-      const target = Number(music?.start || 0) + Math.max(0, (fgRef.current?.currentTime ?? rangeStart) - rangeStart) / speed
+      let target = Number(music?.start || 0) + Math.max(0, (fgRef.current?.currentTime ?? rangeStart) - rangeStart) / speed
+      // Musique plus courte que le clip : elle reprend depuis le début, comme au rendu.
+      if (audio.duration > 0 && Number.isFinite(audio.duration)) target %= audio.duration
       if (Math.abs(audio.currentTime - target) > 0.4) audio.currentTime = target
       audio.play().catch(() => {})
     } else {
@@ -223,7 +225,8 @@ export default function ClipPreview({
     [segments, offset]
   )
   const activeChunk = chunks.find((c) => time >= c.start && time < c.end)
-  const captionText = activeChunk?.text || (playing ? '' : chunks.find((c) => c.end > rangeStart)?.text || clip?.ai_title || 'Sous-titre d’exemple')
+  const noTranscript = clip?.metadata?.whole_video && !(clip?.segments || []).length
+  const captionText = activeChunk?.text || (playing ? '' : chunks.find((c) => c.end > rangeStart)?.text || (noTranscript ? 'Sous-titre d’exemple' : clip?.ai_title) || 'Sous-titre d’exemple')
 
   const captionTop = settings.captions_style === 'minimal_top'
   const captionSize = captionTop ? Math.max(28, Number(settings.captions_font_size) - 8) : Number(settings.captions_font_size)

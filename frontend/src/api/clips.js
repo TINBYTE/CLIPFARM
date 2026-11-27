@@ -12,11 +12,24 @@ export const videoScriptsUrl = (videoId) => `${client.defaults.baseURL}/videos/$
 export const fetchClipEdit = (id) => client.get(`/videos/clips/${id}/edit/`).then((r) => r.data)
 export const updateClipEdit = (id, data) => client.patch(`/videos/clips/${id}/edit/`, data).then((r) => r.data)
 
-/** Applique des réglages d'habillage et relance le rendu (sur place, sans dupliquer). */
+/** Applique des réglages d'habillage et relance le rendu (sur place, sans dupliquer).
+ * videoId null : lot de clips de plusieurs vidéos (clipIds obligatoires). */
 export const applyClipEdits = (videoId, { clipIds = null, settings }) =>
   client
-    .patch(`/videos/${videoId}/clips/batch-edit/`, clipIds ? { clip_ids: clipIds, settings } : { all: true, settings })
+    .patch(videoId ? `/videos/${videoId}/clips/batch-edit/` : '/videos/clips/batch-edit/', clipIds ? { clip_ids: clipIds, settings } : { all: true, settings })
     .then((r) => r.data)
+
+/** Clips donnés par leurs id (éditeur en lot), dans l'ordre demandé. */
+export const fetchClipsByIds = (ids) =>
+  client.get('/videos/clips/', { params: { ids: ids.join(',') } }).then((r) => {
+    const order = new Map(ids.map((id, i) => [Number(id), i]))
+    const results = [...(r.data.results || [])].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+    return { ...r.data, results }
+  })
+
+/** Vidéos choisies (ou tout un dossier) -> un clip « vidéo entière » chacune, sans découpe. */
+export const createWholeClips = ({ videoIds = [], folder = null }) =>
+  client.post('/videos/clips/whole/', folder && !videoIds.length ? { folder } : { video_ids: videoIds }).then((r) => r.data)
 
 /** Bibliothèque de l'éditeur : kind = 'music' | 'images'. */
 export const fetchAssets = (kind) => client.get('/videos/assets/', { params: { kind } }).then((r) => r.data)

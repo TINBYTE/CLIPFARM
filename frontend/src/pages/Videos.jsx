@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Download,
+  Loader2,
+  Smartphone,
+  X,
   Film,
   Folder as FolderIcon,
   FolderPlus,
@@ -23,6 +27,7 @@ import {
   moveVideoToFolder,
   updateFolder,
 } from '../api/videos'
+import { createWholeClips } from '../api/clips'
 import StatusBadge from '../components/StatusBadge'
 import VideoThumb from '../components/VideoThumb'
 import { useShell } from '../components/Layout'
@@ -30,6 +35,13 @@ import { EmptyState, ErrorState, Modal, PageHeader, formatDate, isRunning, useTo
 import { cn } from '../lib/utils'
 
 const PAGE_SIZE = 20
+
+/** Vidéo probablement déjà au format clip (Reels, TikTok, Shorts, Snap, Facebook Reels, ou portrait). */
+const looksVertical = (video) => {
+  const meta = video.metadata || {}
+  if (meta.width && meta.height) return meta.height > meta.width
+  return ['instagram', 'tiktok', 'snapchat'].includes(video.platform) || /tiktok|snapchat|shorts|reel/i.test(video.source_url || '')
+}
 const errorText = (error, fallback) => {
   const data = error?.response?.data
   return data?.error || data?.name?.[0] || data?.parent?.[0] || data?.non_field_errors?.[0] || fallback
@@ -77,6 +89,21 @@ export default function Videos() {
   const queryClient = useQueryClient()
   const { openAddVideo } = useShell()
   const { notify } = useToast()
+  const navigate = useNavigate()
+  const location = useLocation()
+  // Sélection de vidéos à éditer comme clips (en masse, sans analyse ni découpe).
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState(() => new Set())
+  const toggleSelected = (id) =>
+    setSelected((prev) => {
+      const next = new Set(prev)
+      next.has(id) ? next.delete(id) : next.add(id)
+      return next
+    })
+  const stopSelecting = () => {
+    setSelecting(false)
+    setSelected(new Set())
+  }
 
   const setQuery = (patch) => {
     const next = { folder: folderId ? String(folderId) : '', q, page: '', ...patch }
@@ -122,6 +149,22 @@ export default function Videos() {
     queryClient.invalidateQueries({ queryKey: ['videos'] })
     queryClient.invalidateQueries({ queryKey: ['folders'] })
   }
+
+  const wholeMutation = useMutation({
+    mutationFn: createWholeClips,
+    onSuccess: (data) => {
+      const ids = (data.clips || []).map((c) => c.id)
+      const skipped = data.skipped || []
+      if (skipped.length) {
+        notify(`${skipped.length} vidéo(s) ignorée(s) : ${skipped[0].error}${skipped.length > 1 ? '…' : ''}`, ids.length ? 'info' : 'error')
+      }
+      if (!ids.length) return
+      refresh()
+      stopSelecting()
+      navigate(`/editor?clips=${ids.join(',')}&back=${encodeURIComponent(location.pathname + location.search)}`)
+    },
+    onError: (error) => notify(errorText(error, 'Impossible de préparer les clips.'), 'error'),
+  })
 
   const deleteMutation = useMutation({
     mutationFn: deleteVideo,
@@ -240,6 +283,13 @@ export default function Videos() {
             </button>
           </>
         )}
+        <button
+          className={cn(selecting ? 'action-button-primary' : 'action-button-secondary')}
+          onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+          title="Choisir des vidéos à éditer directement comme clips (Reels, TikTok, Facebook…)"
+        >
+          <CheckSquare size={15} /> {selecting ? 'Terminer' : 'Sélectionner'}
+        </button>
         <button className="action-button-secondary" onClick={() => setDialog({ kind: 'create' })}>
           <FolderPlus size={15} /> Nouveau dossier
         </button>
@@ -331,16 +381,40 @@ export default function Videos() {
           {list.map((video) => (
             <article
               key={video.id}
-              className="card group flex flex-col overflow-hidden transition hover:border-zinc-300"
-              draggable
+              className={cn(
+                'card group relative flex flex-col overflow-hidden transition hover:border-zinc-300',
+                selecting && selected.has(video.id) && 'border-zinc-900 ring-2 ring-zinc-900'
+              )}
+              draggable={!selecting}
               onDragStart={(e) => {
                 e.dataTransfer.setData('text/clipfarm-video', video.id)
                 e.dataTransfer.effectAllowed = 'move'
               }}
             >
-              <Link to={`/videos/${video.id}`} className="block" draggable={false}>
-                <VideoThumb video={video} className="rounded-none" />
-              </Link>
+              {selecting && (
+                <label className="absolute left-2 top-2 z-10 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md bg-white/90 shadow" title="Sélectionner">
+                  <input type="checkbox" checked={selected.has(video.id)} onChange={() => toggleSelected(video.id)} aria-label={`Sélectionner ${video.title || 'la vidéo'}`} />
+                </label>
+              )}
+              {video.whole_clip_id && (
+                <Link
+                  to={`/videos/${video.id}/editor?clip=${video.whole_clip_id}`}
+                  className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-full bg-zinc-900/85 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-zinc-900"
+                  title="Cette vidéo est éditée comme un clip : ouvrir l’éditeur"
+                  draggable={false}
+                >
+                  <Smartphone size={10} /> Clip
+                </Link>
+              )}
+              {selecting ? (
+                <button type="button" className="block text-left" onClick={() => toggleSelected(video.id)}>
+                  <VideoThumb video={video} className="rounded-none" />
+                </button>
+              ) : (
+                <Link to={`/videos/${video.id}`} className="block" draggable={false}>
+                  <VideoThumb video={video} className="rounded-none" />
+                </Link>
+              )}
               <div className="flex flex-1 flex-col p-3.5">
                 <Link to={`/videos/${video.id}`} className="line-clamp-2 text-sm font-medium leading-snug text-zinc-900 hover:underline" draggable={false}>
                   {video.title || video.source_url}
@@ -384,6 +458,55 @@ export default function Videos() {
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {selecting && (
+        <div className="sticky bottom-4 z-20 mt-6 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white/95 p-3 shadow-lg backdrop-blur">
+          <span className="px-1 text-sm font-medium text-zinc-900">
+            {selected.size} sélectionnée{selected.size > 1 ? 's' : ''}
+          </span>
+          <button className="action-button-ghost btn-sm" onClick={() => setSelected(new Set([...selected, ...list.map((v) => v.id)]))}>
+            Toute la page
+          </button>
+          <button
+            className="action-button-ghost btn-sm"
+            onClick={() => setSelected(new Set([...selected, ...list.filter(looksVertical).map((v) => v.id)]))}
+            title="Ajoute les vidéos de cette page qui semblent déjà verticales (Instagram, TikTok, Shorts, Snap, ou format portrait)"
+          >
+            <Smartphone size={13} /> Verticales de la page
+          </button>
+          {selected.size > 0 && (
+            <button className="action-button-ghost btn-sm" onClick={() => setSelected(new Set())}>
+              Vider
+            </button>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {current && !q && (
+              <button
+                className="action-button-secondary btn-sm"
+                disabled={wholeMutation.isPending || !total}
+                onClick={() => {
+                  if (window.confirm(`Éditer les ${total} vidéos de « ${current.path} » comme clips (sans analyse ni découpe) ?`)) wholeMutation.mutate({ folder: current.id })
+                }}
+                title="Toutes les vidéos de ce dossier, pas seulement cette page"
+              >
+                Tout le dossier ({total})
+              </button>
+            )}
+            <button
+              className="action-button-primary btn-sm"
+              disabled={!selected.size || wholeMutation.isPending}
+              onClick={() => wholeMutation.mutate({ videoIds: [...selected] })}
+              title="Chaque vidéo devient un clip entier à habiller en lot : pas de transcription, d’analyse ni de découpe"
+            >
+              {wholeMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Smartphone size={14} />}
+              Éditer comme clips{selected.size ? ` (${selected.size})` : ''}
+            </button>
+            <button className="icon-button" onClick={stopSelecting} aria-label="Annuler la sélection" title="Annuler">
+              <X size={14} />
+            </button>
+          </div>
         </div>
       )}
 

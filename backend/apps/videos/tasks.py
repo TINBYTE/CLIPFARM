@@ -1009,7 +1009,8 @@ def _build_clip_ass_captions(clip, edit_settings: dict, output_size=(1080, 1920)
             f'Default,,0,0,0,,{text}'
         )
 
-    if not clip_lines:
+    # Vidéo entière sans transcription : pas de sous-titre inventé (le titre est déjà affiché).
+    if not clip_lines and not (clip.metadata or {}).get('whole_video'):
         fallback_text = (
             edit_settings.get('caption_text')
             or getattr(getattr(clip, 'moment', None), 'transcript_excerpt', '')
@@ -1274,6 +1275,9 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
             edit_settings = clip_edit.to_dict()
             clip_metadata = clip.metadata or {}
             caption_source = getattr(getattr(clip, 'moment', None), 'transcript_excerpt', '') or clip.ai_title or clip_metadata.get('caption_text', '')
+            if clip_metadata.get('whole_video'):
+                # Vidéo entière : sous-titres = transcription seulement, jamais le titre répété en bas.
+                caption_source = clip_metadata.get('caption_text', '')
             edit_settings['caption_text'] = caption_source
             edit_settings['fontfile'] = r'C:\Windows\Fonts\arial.ttf'
             captions_file = None

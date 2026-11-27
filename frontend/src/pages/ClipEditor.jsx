@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Download, Loader2, Play, RotateCcw, Check, AlertTriangle, Clapperboard, Copy, FileText, FolderDown, Sparkles } from 'lucide-react'
 import { fetchVideo, fetchVideoClips, mediaUrl, updateCaptionsOffset } from '../api/videos'
-import { applyClipEdits, downloadClipUrl, videoScriptsUrl, fetchClipEdit, regenerateClipMetadata, updateClip } from '../api/clips'
+import { applyClipEdits, downloadClipUrl, fetchClipsByIds, videoScriptsUrl, fetchClipEdit, regenerateClipMetadata, updateClip } from '../api/clips'
 import ClipPreview, { clipWindow, wrapTitle } from '../components/ClipPreview'
 import StatusBadge from '../components/StatusBadge'
 import TranscriptSync from '../components/TranscriptSync'
@@ -215,7 +215,7 @@ function ClipPublishPanel({ clip, index, onSaved, notify, onOpenScript }) {
 
 /* ------------------------------------------------------------------ Liste des clips */
 
-function ClipListItem({ clip, index, active, selected, selectable, onSelect, onToggle }) {
+function ClipListItem({ clip, index, active, selected, selectable, onSelect, onToggle, showVideo }) {
   const duration = clip.metadata?.duration
   return (
     <li>
@@ -244,6 +244,9 @@ function ClipListItem({ clip, index, active, selected, selectable, onSelect, onT
           <div className={cn('line-clamp-2 text-[13px] leading-snug', active ? 'font-medium text-zinc-900' : 'text-zinc-700')}>
             {clip.ai_title || `Clip ${index + 1}`}
           </div>
+          {showVideo && clip.video_title && clip.video_title !== clip.ai_title && (
+            <div className="truncate text-[11px] text-zinc-400">{clip.video_title}</div>
+          )}
           <div className="mt-1 flex items-center gap-2 text-[11px] text-zinc-400">
             <span className="tabular-nums">{formatDuration(duration)}</span>
             {clip.status === 'rendering' ? (
@@ -268,8 +271,13 @@ function ClipListItem({ clip, index, active, selected, selectable, onSelect, onT
 /* ------------------------------------------------------------------ Page */
 
 export default function ClipEditor() {
-  const { videoId } = useParams()
+  const { videoId: routeVideoId } = useParams()
   const [params, setParams] = useSearchParams()
+  // Mode lot : /editor?clips=1,2,3 — clips de plusieurs vidéos (vidéos habillées comme clips).
+  const lotParam = routeVideoId ? '' : params.get('clips') || ''
+  const lotIds = useMemo(() => lotParam.split(',').map(Number).filter(Boolean), [lotParam])
+  const isLot = !routeVideoId
+  const backTo = params.get('back') || (routeVideoId ? `/videos/${routeVideoId}` : '/videos')
   const queryClient = useQueryClient()
   const { notify } = useToast()
 
@@ -282,25 +290,30 @@ export default function ClipEditor() {
   const [submitting, setSubmitting] = useState(false)
   const [renderBatch, setRenderBatch] = useState(null) // { ids: [...], startedAt }
   const [captionsOffset, setCaptionsOffset] = useState(0)
-  const [offsetLoaded, setOffsetLoaded] = useState(false)
+  const [offsetFor, setOffsetFor] = useState(null)
   const [previewTime, setPreviewTime] = useState(0)
   const [scriptOpen, setScriptOpen] = useState(false)
   const [selectedOverlayId, setSelectedOverlayId] = useState(null)
   const [previewElapsed, setPreviewElapsed] = useState(0)
   const [showSafeZones, setShowSafeZones] = useState(false)
 
-  const videoQuery = useQuery({ queryKey: ['video', videoId], queryFn: () => fetchVideo(videoId) })
+  const clipsKey = useMemo(() => (isLot ? ['clips', 'lot', lotParam] : ['video', 'clips', routeVideoId]), [isLot, lotParam, routeVideoId])
   const clipsQuery = useQuery({
-    queryKey: ['video', 'clips', videoId],
-    queryFn: () => fetchVideoClips(videoId),
+    queryKey: clipsKey,
+    queryFn: () => (isLot ? fetchClipsByIds(lotIds) : fetchVideoClips(routeVideoId)),
+    enabled: !isLot || lotIds.length > 0,
     refetchInterval: (query) => ((query.state.data?.results || []).some((c) => c.status === 'rendering') ? 2000 : false),
   })
 
-  const video = videoQuery.data
   const clips = useMemo(() => clipsQuery.data?.results || [], [clipsQuery.data])
   const activeId = Number(params.get('clip')) || clips[0]?.id
   const activeIndex = Math.max(0, clips.findIndex((c) => c.id === activeId))
   const activeClip = clips[activeIndex]
+  // En lot, la vidéo source suit le clip affiché.
+  const videoId = routeVideoId || activeClip?.video
+  const videoQuery = useQuery({ queryKey: ['video', videoId], queryFn: () => fetchVideo(videoId), enabled: Boolean(videoId) })
+  const video = videoQuery.data
+  const refreshClips = useCallback(() => queryClient.invalidateQueries({ queryKey: clipsKey }), [queryClient, clipsKey])
 
   const selectClip = useCallback(
     (id) => setParams((p) => {
@@ -320,25 +333,25 @@ export default function ClipEditor() {
       .catch(() => setSettings({ ...DEFAULTS }))
   }, [activeClip, loadedFor])
 
-  // Décalage de toute la transcription (le même sur toute la vidéo).
+  // Décalage de toute la transcription (le même sur toute la vidéo ; relu à chaque vidéo en lot).
   useEffect(() => {
-    if (!video || offsetLoaded) return
+    if (!video || offsetFor === video.id) return
     setCaptionsOffset(Number(video.captions_offset) || 0)
-    setOffsetLoaded(true)
-  }, [video, offsetLoaded])
+    setOffsetFor(video.id)
+  }, [video, offsetFor])
 
   const commitOffset = useCallback(
     async (value) => {
       try {
         await updateCaptionsOffset(videoId, value)
         // Les segments envoyés avec les clips suivent le décalage : on les relit.
-        queryClient.invalidateQueries({ queryKey: ['video', 'clips', videoId] })
+        refreshClips()
         queryClient.invalidateQueries({ queryKey: ['video', videoId] })
       } catch (err) {
         notify(err.response?.data?.error || 'Décalage non enregistré.', 'error')
       }
     },
-    [videoId, queryClient, notify]
+    [videoId, queryClient, notify, refreshClips]
   )
 
   const changeOffset = useCallback((value) => {
@@ -384,8 +397,9 @@ export default function ClipEditor() {
       setPreviewMode('rendered')
     }
     setRenderBatch(null)
-    queryClient.invalidateQueries({ queryKey: ['video', videoId] })
-  }, [clips, renderBatch, notify, queryClient, videoId, clipsQuery.dataUpdatedAt])
+    queryClient.invalidateQueries({ queryKey: ['video'] })
+    queryClient.invalidateQueries({ queryKey: ['videos'] })
+  }, [clips, renderBatch, notify, queryClient, clipsQuery.dataUpdatedAt])
 
   const rendering = clips.some((c) => c.status === 'rendering')
   const batchDone = renderBatch ? clips.filter((c) => renderBatch.ids.includes(c.id) && c.status !== 'rendering').length : 0
@@ -397,20 +411,22 @@ export default function ClipEditor() {
       const payload = { ...settings, render_mode: settings.extras.output.fit }
       if (!payload.title_from_ai) payload.title_text = (payload.title_text || '').slice(0, 80)
       payload.speed_enabled = Number(payload.speed_factor) !== 1
-      const result = await applyClipEdits(videoId, { clipIds: scope === 'all' ? null : targetIds, settings: payload })
+      const result = isLot
+        ? await applyClipEdits(null, { clipIds: targetIds, settings: payload })
+        : await applyClipEdits(routeVideoId, { clipIds: scope === 'all' ? null : targetIds, settings: payload })
       if (result.errors?.length) notify(result.errors.join(' · '), 'error')
       if (result.render_triggered) {
         setRenderBatch({ ids: (result.tasks || []).map((t) => t.target_clip), startedAt: Date.now() })
         setDirty(false)
         notify(`Rendu lancé pour ${result.render_triggered} clip(s).`, 'info')
       }
-      await queryClient.invalidateQueries({ queryKey: ['video', 'clips', videoId] })
+      await refreshClips()
     } catch (err) {
       notify(err.response?.data?.error || 'Impossible de lancer le rendu.', 'error')
     } finally {
       setSubmitting(false)
     }
-  }, [targetIds, submitting, rendering, settings, videoId, scope, notify, queryClient])
+  }, [targetIds, submitting, rendering, settings, isLot, routeVideoId, scope, notify, refreshClips])
 
   // Raccourcis : Ctrl+Entrée = rendre, J/K = clip suivant/précédent.
   useEffect(() => {
@@ -448,7 +464,9 @@ export default function ClipEditor() {
     )
   }
 
-  if (videoQuery.isLoading || clipsQuery.isLoading) {
+  // En lot, changer de clip recharge seulement sa vidéo source (pas toute la page).
+  const videoLoading = Boolean(videoId) && videoQuery.isLoading
+  if (clipsQuery.isLoading || (!isLot && videoLoading)) {
     return (
       <div className="flex h-[70vh] items-center justify-center">
         <Spinner size={20} />
@@ -462,9 +480,11 @@ export default function ClipEditor() {
         <EmptyState
           icon={Clapperboard}
           title="Aucun clip à habiller"
-          action={<Link className="action-button-secondary btn-sm" to={`/videos/${videoId}`}>Retour à la vidéo</Link>}
+          action={<Link className="action-button-secondary btn-sm" to={backTo}>{isLot ? 'Retour aux vidéos' : 'Retour à la vidéo'}</Link>}
         >
-          Génère d’abord des clips depuis la page de la vidéo (étapes Analyser puis Découper).
+          {isLot
+            ? 'Sélectionne des vidéos dans un dossier puis « Éditer comme clips ».'
+            : 'Génère d’abord des clips depuis la page de la vidéo (étapes Analyser puis Découper).'}
         </EmptyState>
       </div>
     )
@@ -481,12 +501,17 @@ export default function ClipEditor() {
     <div className="flex min-h-[calc(100vh-3rem)] flex-col bg-white lg:h-screen lg:min-h-0">
       {/* En-tête */}
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-zinc-200 px-4">
-        <Link to={`/videos/${videoId}`} className="icon-button" aria-label="Retour à la vidéo" title="Retour à la vidéo">
+        <Link to={backTo} className="icon-button" aria-label="Retour" title={isLot ? 'Retour aux vidéos' : 'Retour à la vidéo'}>
           <ArrowLeft size={16} />
         </Link>
         <div className="min-w-0 flex-1">
-          <div className="eyebrow">Éditeur de clips</div>
-          <div className="truncate text-sm font-medium text-zinc-900">{video?.title || 'Vidéo'}</div>
+          <div className="eyebrow">{isLot ? `Édition en lot · ${clips.length} vidéo${clips.length > 1 ? 's' : ''}` : 'Éditeur de clips'}</div>
+          <div className="truncate text-sm font-medium text-zinc-900">
+            {video?.title || 'Vidéo'}
+            {isLot && video && (
+              <Link to={`/videos/${video.id}`} className="ml-2 text-[11px] font-normal text-zinc-400 hover:text-zinc-900">ouvrir la vidéo</Link>
+            )}
+          </div>
         </div>
 
         {renderBatch && (
@@ -503,10 +528,12 @@ export default function ClipEditor() {
             <span className="hidden sm:inline">Script</span>
           </button>
         )}
-        <a className="action-button-secondary btn-sm" href={videoScriptsUrl(videoId)} download title="Exporter les scripts de tous les clips (.zip de fichiers .txt)">
-          <FolderDown size={14} />
-          <span className="hidden sm:inline">Tous les scripts</span>
-        </a>
+        {!isLot && (
+          <a className="action-button-secondary btn-sm" href={videoScriptsUrl(routeVideoId)} download title="Exporter les scripts de tous les clips (.zip de fichiers .txt)">
+            <FolderDown size={14} />
+            <span className="hidden sm:inline">Tous les scripts</span>
+          </a>
+        )}
 
         {activeClip && <DeployToggle clip={activeClip} />}
 
@@ -542,6 +569,7 @@ export default function ClipEditor() {
                 selectable={scope === 'selected'}
                 selected={selection.has(clip.id)}
                 onSelect={selectClip}
+                showVideo={isLot}
                 onToggle={(id) =>
                   setSelection((s) => {
                     const next = new Set(s)
@@ -574,7 +602,12 @@ export default function ClipEditor() {
 
           <div className="flex min-h-0 w-full flex-1 justify-center gap-4">
             <div className="min-h-0 min-w-0 flex-1">
-            {activeClip && (
+            {videoLoading && (
+              <div className="flex h-full min-h-[300px] items-center justify-center">
+                <Spinner size={18} />
+              </div>
+            )}
+            {activeClip && !videoLoading && (
               <ClipPreview
                 clip={activeClip}
                 sourceUrl={mediaUrl(video?.video_url)}
@@ -608,7 +641,7 @@ export default function ClipEditor() {
               />
             )}
           </div>
-          {!canPreviewSettings && (
+          {!canPreviewSettings && !videoLoading && (
             <p className="mt-3 max-w-sm text-center text-xs text-zinc-500">
               Ce clip a été créé avant la mise à jour : l’aperçu montre le fichier actuel. Le prochain rendu repartira de la vidéo source.
             </p>
@@ -627,7 +660,7 @@ export default function ClipEditor() {
                 index={activeIndex}
                 notify={notify}
                 onOpenScript={() => setScriptOpen(true)}
-                onSaved={() => queryClient.invalidateQueries({ queryKey: ['video', 'clips', videoId] })}
+                onSaved={refreshClips}
               />
             )}
 
@@ -657,11 +690,17 @@ export default function ClipEditor() {
                 sourceDuration={Number(video?.duration) || Number(activeClip.metadata?.source_duration) || null}
                 previewTime={effectiveMode === 'preview' && canPreviewSettings ? previewTime : null}
                 notify={notify}
-                onSaved={() => queryClient.invalidateQueries({ queryKey: ['video', 'clips', videoId] })}
+                onSaved={refreshClips}
               />
             )}
 
             <Section title="Sous-titres" enabled={settings.captions_enabled} onToggle={(v) => update({ captions_enabled: v })}>
+              {activeClip?.metadata?.whole_video && !(activeClip.segments || []).length && (
+                <p className="rounded-md bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800">
+                  Cette vidéo n’a pas de transcription : aucun sous-titre ne sera incrusté.{' '}
+                  {video && <Link to={`/videos/${video.id}`} className="underline">Transcrire depuis la page de la vidéo</Link>}
+                </p>
+              )}
               <Segmented
                 label="Placement"
                 value={settings.captions_style === 'minimal_top' ? 'minimal_top' : 'bold_bottom'}
