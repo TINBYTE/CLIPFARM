@@ -284,6 +284,7 @@ class FolderClipsZipView(APIView):
         videos = Video.objects.filter(folder_id__in=folder.descendant_ids()).select_related('folder')
         tmp = tempfile.TemporaryFile()
         count = 0
+        taken = {}
         with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_STORED, allowZip64=True) as archive:
             for video in videos:
                 sub = video.folder.path[len(root_path):].strip('/') if video.folder_id else ''
@@ -293,8 +294,7 @@ class FolderClipsZipView(APIView):
                     rendered = bool(clip.rendered_at) or '/rendered/' in (clip.file_path or '').replace('\\', '/')
                     if not (path and rendered and path.exists()):
                         continue
-                    name = slugify(clip.ai_title or '', allow_unicode=True)[:60]
-                    filename = f'{name}-{clip.pk}{path.suffix}' if name else path.name
+                    filename = _clip_filename(clip, path, taken.setdefault((sub, video_dir), set()))
                     arcname = '/'.join(p for p in (sub, video_dir, filename) if p)
                     archive.write(path, arcname)
                     count += 1
@@ -955,6 +955,7 @@ class ClipsZipView(APIView):
         clips = Clip.objects.filter(pk__in=ids).select_related('video__folder').order_by('video__created_at', 'pk')
         tmp = tempfile.TemporaryFile()
         count = 0
+        taken = {}
         with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_STORED, allowZip64=True) as archive:
             for clip in clips:
                 path = Path(clip.file_path) if clip.file_path else None
@@ -962,7 +963,8 @@ class ClipsZipView(APIView):
                 if not (path and rendered and path.exists()):
                     continue
                 folder = clip.video.folder.path if clip.video.folder_id else ''
-                archive.write(path, '/'.join(p for p in (folder, path.name) if p))
+                filename = _clip_filename(clip, path, taken.setdefault(folder, set()))
+                archive.write(path, '/'.join(p for p in (folder, filename) if p))
                 count += 1
         if not count:
             tmp.close()
@@ -990,6 +992,30 @@ class ClipRegenerateView(APIView):
         threading.Thread(target=run_metadata, daemon=True).start()
         clip.save(update_fields=['metadata'])
         return Response({'task_id': None, 'mode': 'thread'}, status=status.HTTP_202_ACCEPTED)
+
+
+_TITLE_BAD_CHARS = re.compile(r'[<>"/\\|?*\x00-\x1f]+')
+
+
+def _clip_filename(clip, path, taken=None):
+    """Nom de téléchargement = titre du clip tel quel (YouTube en fait le titre par défaut).
+
+    Seuls les caractères interdits par Windows sont retirés (« : » devient « - »).
+    Sans titre, on garde le nom du fichier rendu. ``taken`` : noms déjà utilisés
+    dans une même archive, pour ajouter « (2) », « (3) »… aux doublons.
+    """
+    title = (clip.ai_title or '').replace(':', ' -')
+    title = ' '.join(_TITLE_BAD_CHARS.sub(' ', title).split()).rstrip('. ')[:100].rstrip('. ')
+    if not title:
+        return path.name
+    name = f'{title}{path.suffix}'
+    if taken is not None:
+        n = 2
+        while name.lower() in taken:
+            name = f'{title} ({n}){path.suffix}'
+            n += 1
+        taken.add(name.lower())
+    return name
 
 
 def _attachment_header(filename, fallback):
@@ -1085,9 +1111,7 @@ class ClipDownloadView(APIView):
         path = Path(clip.file_path)
         if not path.exists():
             raise Http404('File not found')
-        from django.utils.text import slugify
-        nice_name = slugify(clip.ai_title or '', allow_unicode=True)[:60]
-        filename = f'{nice_name}-{clip.pk}{path.suffix}' if nice_name else path.name
+        filename = _clip_filename(clip, path)
         response = FileResponse(open(path, 'rb'), content_type='video/mp4' if path.suffix.lower() == '.mp4' else None)
         response['Content-Disposition'] = _attachment_header(filename, f'clip-{clip.pk}{path.suffix}')
         return response
