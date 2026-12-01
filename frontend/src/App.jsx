@@ -10,6 +10,7 @@ const VideoDetail = lazy(() => import('./pages/VideoDetail'))
 const Clips = lazy(() => import('./pages/Clips'))
 const Sources = lazy(() => import('./pages/Sources'))
 const ClipEditor = lazy(() => import('./pages/ClipEditor'))
+const Transcribe = lazy(() => import('./pages/Transcribe'))
 
 const PageLoader = () => (
   <div className="flex h-72 items-center justify-center">
@@ -52,6 +53,8 @@ export default function App() {
         <Route path="/videos/:videoId/clips/batch-editor" element={<LegacyEditorRedirect />} />
         <Route path="/clips" element={page(<Clips />)} />
         <Route path="/sources" element={page(<Sources />)} />
+        <Route path="/transcribe" element={page(<Transcribe />)} />
+        <Route path="/transcribe/:id" element={page(<Transcribe />)} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

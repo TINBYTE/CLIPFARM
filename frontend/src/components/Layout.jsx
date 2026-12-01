@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { LayoutGrid, Film, Clapperboard, AtSign, Plus, Menu, X, Loader2 } from 'lucide-react'
+import { LayoutGrid, Film, Clapperboard, AtSign, AudioLines, Plus, Menu, X, Loader2 } from 'lucide-react'
 import { fetchVideos } from '../api/videos'
 import AddVideoModal from './AddVideoModal'
 import { isRunning } from './ui'
@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { to: '/videos', label: 'Vidéos', icon: Film },
   { to: '/clips', label: 'Clips', icon: Clapperboard },
   { to: '/sources', label: 'Comptes', icon: AtSign },
+  { to: '/transcribe', label: 'Transcrire', icon: AudioLines },
 ]
 
 const ShellContext = createContext({ openAddVideo: () => {} })
