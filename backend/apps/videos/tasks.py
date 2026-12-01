@@ -44,7 +44,11 @@ except Exception:
 import ffmpeg
 from .models import Moment, Clip
 from celery import chain, group
+import socket
+
 import redis
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 # Import MODULE3 vertical editor if available
 MODULE3_DIR = Path(__file__).resolve().parent.parent.parent.parent / 'Scripts' / 'MODULE3'
@@ -115,27 +119,51 @@ TRANSCRIPT_IMPORT_REQUIRED_MESSAGE = (
 )
 
 
-def broker_is_available():
+_BROKER_CHECK = {'at': -1e9, 'ok': False}
+_BROKER_CHECK_TTL = 10.0
+
+
+def _probe_broker():
     broker_url = getattr(settings, 'CELERY_BROKER_URL', '')
     if not broker_url:
         return False
 
     parsed = urlparse(broker_url)
-    if parsed.scheme.startswith('redis'):
-        try:
-            client = redis.Redis(
-                host=parsed.hostname or 'localhost',
-                port=parsed.port or 6379,
-                db=int((parsed.path or '/0').strip('/') or 0),
-                password=parsed.password,
-                socket_connect_timeout=1,
-                socket_timeout=1,
-            )
-            return bool(client.ping())
-        except Exception:
-            return False
+    if not parsed.scheme.startswith('redis'):
+        return False
+    # « localhost » essaie d'abord ::1 puis 127.0.0.1, et Windows réessaie chaque
+    # connexion refusée : sans Redis, le ping prenait 10 à 20 s.
+    host = parsed.hostname or 'localhost'
+    if host == 'localhost':
+        host = '127.0.0.1'
+    port = parsed.port or 6379
+    try:
+        socket.create_connection((host, port), timeout=0.5).close()
+    except OSError:
+        return False
+    try:
+        client = redis.Redis(
+            host=host,
+            port=port,
+            db=int((parsed.path or '/0').strip('/') or 0),
+            password=parsed.password,
+            socket_connect_timeout=1,
+            socket_timeout=1,
+            retry_on_timeout=False,
+            retry=Retry(NoBackoff(), 0),
+        )
+        return bool(client.ping())
+    except Exception:
+        return False
 
-    return False
+
+def broker_is_available():
+    """True si Redis répond. Résultat gardé 10 s : appelé par clip dans les traitements en lot."""
+    now = time.monotonic()
+    if now - _BROKER_CHECK['at'] > _BROKER_CHECK_TTL:
+        _BROKER_CHECK['ok'] = _probe_broker()
+        _BROKER_CHECK['at'] = now
+    return _BROKER_CHECK['ok']
 
 
 def resolve_ffmpeg_binary():
