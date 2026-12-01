@@ -908,6 +908,7 @@ class ClipRenderStopView(APIView):
         return Response({'stopped': request_stop()})
 
 
+@method_decorator(csrf_exempt, name='dispatch')
 class ClipBulkView(APIView):
     """POST {action: delete|deploy|undeploy|regenerate, ids: [...]} : actions groupées sur les clips."""
 
