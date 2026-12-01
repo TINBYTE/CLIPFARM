@@ -52,3 +52,6 @@ backend/models/
 
 # Cookies et secrets locaux (jamais dans git)
 backend/secrets/
+
+# Etat du lanceur (start.bat)
+launcher/.run/
