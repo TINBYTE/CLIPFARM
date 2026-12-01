@@ -458,12 +458,14 @@ def render_vertical_clip(
     duration: float | None = None,
     ffmpeg_binary: str = "ffmpeg",
     preset: str | None = None,
+    runner=None,
 ) -> Path:
     """Rend un clip habillé.
 
     Si ``start``/``duration`` sont fournis, l'extrait est lu directement dans
     ``input_video`` (seek rapide avant ``-i``) : découpe et rendu en une seule passe.
     ``edit_settings['image_overlays']`` : [{path, x, y, w, opacity, start, end}] (PNG/JPG).
+    ``runner`` : remplace ``subprocess.run`` pour lancer ffmpeg (ex. rendu interruptible).
     """
     input_video = Path(input_video)
     output_video = Path(output_video)
@@ -556,8 +558,8 @@ def render_vertical_clip(
         return cmd
 
     def _run(cmd):
-        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       text=True, encoding="utf-8", errors="replace")
+        (runner or subprocess.run)(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, encoding="utf-8", errors="replace")
 
     try:
         try:

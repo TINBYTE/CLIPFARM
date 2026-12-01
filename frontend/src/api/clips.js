@@ -19,6 +19,9 @@ export const applyClipEdits = (videoId, { clipIds = null, settings }) =>
     .patch(videoId ? `/videos/${videoId}/clips/batch-edit/` : '/videos/clips/batch-edit/', clipIds ? { clip_ids: clipIds, settings } : { all: true, settings })
     .then((r) => r.data)
 
+/** Arrête tous les rendus de clips en cours ou en attente. Renvoie { stopped }. */
+export const stopAllRenders = () => client.post('/videos/clips/render/stop/').then((r) => r.data)
+
 /** Clips donnés par leurs id (éditeur en lot), dans l'ordre demandé. */
 export const fetchClipsByIds = (ids) =>
   client.get('/videos/clips/', { params: { ids: ids.join(',') } }).then((r) => {

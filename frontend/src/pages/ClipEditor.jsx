@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Download, Loader2, Play, RotateCcw, Check, AlertTriangle, Clapperboard, Copy, FileText, FolderDown, Sparkles } from 'lucide-react'
+import { ArrowLeft, Download, Loader2, Play, RotateCcw, Square, Check, AlertTriangle, Clapperboard, Copy, FileText, FolderDown, Sparkles } from 'lucide-react'
 import { fetchVideo, fetchVideoClips, mediaUrl, updateCaptionsOffset } from '../api/videos'
-import { applyClipEdits, downloadClipUrl, fetchClipsByIds, videoScriptsUrl, fetchClipEdit, regenerateClipMetadata, updateClip } from '../api/clips'
+import { applyClipEdits, stopAllRenders, downloadClipUrl, fetchClipsByIds, videoScriptsUrl, fetchClipEdit, regenerateClipMetadata, updateClip } from '../api/clips'
 import ClipPreview, { clipWindow, wrapTitle } from '../components/ClipPreview'
 import StatusBadge from '../components/StatusBadge'
 import TranscriptSync from '../components/TranscriptSync'
@@ -428,6 +428,24 @@ export default function ClipEditor() {
     }
   }, [targetIds, submitting, rendering, settings, isLot, routeVideoId, scope, notify, refreshClips])
 
+  const [stopping, setStopping] = useState(false)
+  const stopRenders = useCallback(async () => {
+    if (stopping) return
+    setStopping(true)
+    try {
+      const { stopped } = await stopAllRenders()
+      setRenderBatch(null) // pas de faux « clips rendus » à la fin du lot
+      notify(stopped ? `Rendu arrêté pour ${stopped} clip(s).` : 'Aucun rendu en cours.', 'info')
+      await refreshClips()
+      queryClient.invalidateQueries({ queryKey: ['video'] })
+      queryClient.invalidateQueries({ queryKey: ['videos'] })
+    } catch (err) {
+      notify(err.response?.data?.error || 'Impossible d’arrêter les rendus.', 'error')
+    } finally {
+      setStopping(false)
+    }
+  }, [stopping, notify, refreshClips, queryClient])
+
   // Raccourcis : Ctrl+Entrée = rendre, J/K = clip suivant/précédent.
   useEffect(() => {
     const onKey = (e) => {
@@ -782,6 +800,17 @@ export default function ClipEditor() {
               {rendering ? 'Rendu en cours…' : `Rendre ${targetIds.length} clip${targetIds.length > 1 ? 's' : ''}`}
               <span className="ml-1 rounded bg-white/15 px-1 font-mono text-[10px] text-white/70">Ctrl ↵</span>
             </button>
+            {(rendering || submitting || renderBatch) && (
+              <button
+                type="button"
+                onClick={stopRenders}
+                disabled={stopping}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-60"
+              >
+                {stopping ? <Loader2 size={14} className="animate-spin" /> : <Square size={12} fill="currentColor" />}
+                {stopping ? 'Arrêt…' : 'Arrêter tous les rendus'}
+              </button>
+            )}
             {!dirty && !renderBatch && clips.every((c) => c.is_rendered) && (
               <p className="flex items-center justify-center gap-1 text-[11px] text-zinc-400">
                 <Check size={12} /> Tous les clips sont rendus

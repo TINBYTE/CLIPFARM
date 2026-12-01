@@ -1276,8 +1276,17 @@ def cut_clips_task(self, video_pk, max_clips=5, clip_duration=30, speed=1.0):
     return {'status': 'clips_created', 'count': len(results)}
 
 
+def _restore_after_cancel(clip):
+    """Rendu arrêté : le clip redevient « rendu » s'il a un rendu valide, sinon « découpé »."""
+    from .rendered_paths import is_rendered_file
+    clip.refresh_from_db(fields=['file_path'])
+    rendered = bool(clip.file_path) and is_rendered_file(clip.file_path) and Path(clip.file_path).exists()
+    clip.status = 'rendered' if rendered else 'cut'
+    clip.save(update_fields=['status'])
+
+
 @shared_task(bind=True)
-def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None, music_volume=0.5, clip_edit_id=None, delete_source=True):
+def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None, music_volume=0.5, clip_edit_id=None, delete_source=True, queued_at=None):
     """Render clip with optional ClipEdit settings applied.
     
     Args:
@@ -1287,11 +1296,18 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
         music_path: Path to music file - can be overridden by ClipEdit
         music_volume: Music volume (0-1) - can be overridden by ClipEdit
         clip_edit_id: If provided, fetch ClipEdit settings and apply them
+        queued_at: heure de lancement (time.time()) ; un arrêt demandé après l'annule
     """
+    from .render_control import RenderCancelled, is_cancelled, run_cancellable
     try:
         clip = Clip.objects.get(pk=clip_pk)
     except Clip.DoesNotExist:
         return {'error': 'Clip not found'}
+    if queued_at and is_cancelled(queued_at):
+        # Arrêté pendant qu'il attendait son tour : le clip a déjà retrouvé son état.
+        logger.info('[Pipeline] Step 5/5 — Vertical render cancelled for clip %s (avant démarrage)', clip_pk)
+        return {'status': 'cancelled'}
+    queued_at = queued_at or time.time()
     
     # Load ClipEdit settings if provided
     clip_edit = None
@@ -1339,6 +1355,10 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
     
     clip.status = 'rendering'
     clip.save()
+    if is_cancelled(queued_at):
+        _restore_after_cancel(clip)
+        logger.info('[Pipeline] Step 5/5 — Vertical render cancelled for clip %s (avant démarrage)', clip_pk)
+        return {'status': 'cancelled'}
 
     if not clip.file_path:
         clip.status = 'error'
@@ -1383,6 +1403,8 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
         clip.save()
         return {'status': 'rendered', 'path': str(src)}
 
+    tmp_path = None
+    runner = lambda cmd, **kw: run_cancellable(cmd, queued_at, **kw)
     try:
         logger.info('[Pipeline] Step 5/5 — Vertical render started for clip %s (mode=%s, speed=%s, clip_edit_id=%s)', clip_pk, mode, speed, clip_edit_id)
 
@@ -1399,6 +1421,7 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
                 music_path=music_path,
                 music_volume=float(music_volume),
                 edit_settings=edit_settings,
+                runner=runner,
             )
             # Écriture atomique : jamais de fichier final à moitié écrit, et on
             # peut re-rendre un clip dont la source est son propre rendu.
@@ -1464,7 +1487,8 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
                 str(out_path),
             ]
 
-            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            runner(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            tmp_path = None
 
         if not out_path.exists():
             raise RuntimeError("ffmpeg completed but output file is missing")
@@ -1491,6 +1515,17 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
 
         logger.info('[Pipeline] Step 5/5 — Vertical render finished for clip %s -> %s', clip_pk, out_path)
         return {'status': 'rendered', 'path': str(out_path)}
+
+    except RenderCancelled:
+        partial = tmp_path or out_path
+        try:
+            if partial and Path(partial).exists() and (tmp_path or Path(partial) != src):
+                Path(partial).unlink()
+        except OSError:
+            logger.warning('Fichier partiel non supprimé : %s', partial)
+        _restore_after_cancel(clip)
+        logger.info('[Pipeline] Step 5/5 — Vertical render cancelled for clip %s', clip_pk)
+        return {'status': 'cancelled'}
 
     except Exception as e:
         logger.error('[Pipeline] Step 5/5 — Vertical render failed for clip %s: %s', clip_pk, e)
@@ -1592,12 +1627,13 @@ def schedule_render_and_metadata(self, video_pk, render_mode='blur', speed=1.0, 
         if not clips:
             return {'error': 'no clips found'}
 
+        queued_at = time.time()  # un même lancement : « Arrêter les rendus » les annule tous
         if not broker_is_available():
             video = Video.objects.get(pk=video_pk)
             for c in clips:
                 if check_cancel_requested(video, 'render'):
                     return {'status': 'cancelled'}
-                render_vertical_task.apply(args=(c.pk, render_mode, speed, music_path, music_volume))
+                render_vertical_task.apply(args=(c.pk, render_mode, speed, music_path, music_volume), kwargs={'queued_at': queued_at})
                 if check_cancel_requested(video, 'metadata'):
                     return {'status': 'cancelled'}
                 generate_metadata_task.apply(args=(c.pk,))
@@ -1611,7 +1647,7 @@ def schedule_render_and_metadata(self, video_pk, render_mode='blur', speed=1.0, 
 
         jobs = []
         for c in clips:
-            jobs.append(chain(render_vertical_task.si(c.pk, mode=render_mode, speed=speed, music_path=music_path, music_volume=music_volume), generate_metadata_task.si(c.pk)))
+            jobs.append(chain(render_vertical_task.si(c.pk, mode=render_mode, speed=speed, music_path=music_path, music_volume=music_volume, queued_at=queued_at), generate_metadata_task.si(c.pk)))
 
         job_group = group(j for j in jobs)
         job_group.apply_async()

@@ -11,6 +11,7 @@ import logging
 from django.conf import settings
 import re
 import threading
+import time
 import shutil
 
 from .models import Video, Moment, Clip, ClipEdit, Folder, SocialSource
@@ -409,6 +410,7 @@ def _run_video_step(video, step, options):
         ).result
     if step == 'render':
         result = []
+        queued_at = time.time()
         for clip in Clip.objects.filter(video=video).order_by('id'):
             result.append(render_vertical_task.apply(
                 args=(
@@ -417,7 +419,8 @@ def _run_video_step(video, step, options):
                     float(options.get('speed', 1.0)),
                     options.get('music_path'),
                     float(options.get('music_volume', 0.5)),
-                )
+                ),
+                kwargs={'queued_at': queued_at},
             ).result)
         return {'status': 'rendered', 'clips': len(result), 'results': result}
     if step == 'metadata':
@@ -897,6 +900,14 @@ class VideoBulkView(APIView):
 
 
 @method_decorator(csrf_exempt, name='dispatch')
+class ClipRenderStopView(APIView):
+    """POST : arrête tous les rendus de clips en cours ou en attente (locaux ou Celery)."""
+
+    def post(self, request):
+        from .render_control import request_stop
+        return Response({'stopped': request_stop()})
+
+
 class ClipBulkView(APIView):
     """POST {action: delete|deploy|undeploy|regenerate, ids: [...]} : actions groupées sur les clips."""
 
@@ -1152,8 +1163,9 @@ class VideoGenerateClipsView(APIView):
 
                 # Module 3: render vertical + metadata
                 _set_video_runtime_state(video, step='render', progress=85, status_value='processing', message='Rendu vertical des clips')
+                queued_at = time.time()
                 for clip in Clip.objects.filter(video=video).order_by('id'):
-                    render_vertical_task.apply(args=(clip.pk, render_mode, speed, None, 0.5))
+                    render_vertical_task.apply(args=(clip.pk, render_mode, speed, None, 0.5), kwargs={'queued_at': queued_at})
                     generate_metadata_task.apply(args=(clip.pk,))
 
                 _set_video_runtime_state(video, step='render', progress=100, status_value='done', message='Clips générés et rendus')
@@ -1229,6 +1241,8 @@ class ClipEditBatchUpdateView(APIView):
         errors = []
         local_jobs = []
         tasks = []
+        use_broker = broker_is_available()  # une seule vérification pour tout le lot
+        queued_at = time.time()  # « Arrêter les rendus » annule tout ce lot
 
         # Re-rendu sur place par défaut (A2-02 / A3-06 : la duplication créait un
         # nouveau clip à chaque application). Le rendu repart de la vidéo source.
@@ -1267,14 +1281,14 @@ class ClipEditBatchUpdateView(APIView):
                     updated_count += 1
 
                     # Trigger render task with ClipEdit settings; avoid deleting original source when creating new clips
-                    render_kwargs = {'mode': render_mode, 'clip_edit_id': clip_edit.pk, 'delete_source': False}
+                    render_kwargs = {'mode': render_mode, 'clip_edit_id': clip_edit.pk, 'delete_source': False, 'queued_at': queued_at}
                     clip_target.status = 'rendering'
                     clip_target.metadata = clip_target.metadata or {}
                     clip_target.metadata.pop('render_error', None)
                     clip_target.metadata.pop('render_exception', None)
                     clip_target.metadata['render_mode'] = render_mode
                     clip_target.save(update_fields=['status', 'metadata'])
-                    if broker_is_available():
+                    if use_broker:
                         task = render_vertical_task.apply_async(args=(clip_target.pk,), kwargs=render_kwargs)
                         task_id = task.id
                     else:
