@@ -1,4 +1,5 @@
 from django.urls import path
+from .transcribe_views import TranscriptionActionView, TranscriptionDetailView, TranscriptionListView, TranscriptionOptionsView
 from .views import (
     VideoListCreateView,
     FolderListCreateView,
@@ -77,6 +78,10 @@ urlpatterns = [
         path('<uuid:pk>/clips/generate/', VideoGenerateClipsView.as_view(), name='video-generate-clips'),
     path('<uuid:pk>/transcript/import/', VideoTranscriptImportView.as_view(), name='video-transcript-import'),
     path('<uuid:pk>/transcript/audio/', VideoTranscriptionAudioView.as_view(), name='video-transcript-audio'),
+    path('transcriptions/', TranscriptionListView.as_view(), name='transcription-list'),
+    path('transcriptions/options/', TranscriptionOptionsView.as_view(), name='transcription-options'),
+    path('transcriptions/<int:pk>/', TranscriptionDetailView.as_view(), name='transcription-detail'),
+    path('transcriptions/<int:pk>/<str:action>/', TranscriptionActionView.as_view(), name='transcription-action'),
     path('clips/', ClipListView.as_view(), name='clip-list'),
     path('bulk/', VideoBulkView.as_view(), name='video-bulk'),
     path('clips/bulk/', ClipBulkView.as_view(), name='clip-bulk'),

@@ -272,3 +272,31 @@ class ClipEdit(models.Model):
             'rendered_file': self.rendered_file,
             'rendered_file_url': f'/media/{self.rendered_file}' if self.rendered_file else None,
         }
+
+
+class TranscriptionJob(models.Model):
+    """Transcription d'un fichier audio ou vidéo envoyé depuis la page « Transcrire »."""
+
+    id = models.BigAutoField(primary_key=True)
+    title = models.CharField(max_length=255, blank=True)
+    original_name = models.CharField(max_length=255, blank=True)
+    source_path = models.CharField(max_length=2048, blank=True)
+    prepared_path = models.CharField(max_length=2048, blank=True)
+    language = models.CharField(max_length=5, default='ar')  # ar | fr | en
+    engine = models.CharField(max_length=20, default='turbo')  # darija | turbo
+    enhance = models.CharField(max_length=20, default='light')  # none | light | clean | strong
+    beam_size = models.IntegerField(default=5)  # 1 rapide, 5 précis
+    status = models.CharField(max_length=16, default='queued')  # queued | preparing | transcribing | done | error | cancelled
+    progress = models.IntegerField(default=0)
+    message = models.CharField(max_length=500, blank=True)
+    duration = models.FloatField(default=0)
+    segments = models.JSONField(default=list, blank=True)
+    cancel_requested = models.BooleanField(default=False)
+    created_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return self.title or self.original_name or f'Transcription {self.pk}'
