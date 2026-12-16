@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { LayoutGrid, Film, Clapperboard, AtSign, AudioLines, Plus, Menu, X, Loader2 } from 'lucide-react'
+import { LayoutGrid, Film, Clapperboard, AtSign, AudioLines, Plus, Menu, X, Loader2, Scissors } from 'lucide-react'
 import { fetchVideos } from '../api/videos'
 import AddVideoModal from './AddVideoModal'
 import { isRunning } from './ui'
@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Tableau de bord', icon: LayoutGrid, end: true },
   { to: '/videos', label: 'Vidéos', icon: Film },
   { to: '/clips', label: 'Clips', icon: Clapperboard },
+  { to: '/montage', label: 'Montage', icon: Scissors },
   { to: '/sources', label: 'Comptes', icon: AtSign },
   { to: '/transcribe', label: 'Transcrire', icon: AudioLines },
 ]
@@ -109,7 +110,9 @@ export default function Layout() {
   const { pathname } = useLocation()
 
   // L'éditeur occupe toute la largeur.
-  const fullBleed = /\/editor$/.test(pathname)
+  // L'éditeur de montage masque en plus la barre latérale (retour via la flèche de l'en-tête).
+  const immersive = /^\/montage\/[^/]+$/.test(pathname)
+  const fullBleed = /\/editor(\/[^/]+)?$/.test(pathname) || immersive
 
   // folder : dossier pré-sélectionné (page Vidéos ouverte sur un dossier).
   const openAddVideo = useCallback((folder = null) => {
@@ -144,12 +147,12 @@ export default function Layout() {
   return (
     <ShellContext.Provider value={{ openAddVideo }}>
       <div className="flex min-h-screen">
-        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-zinc-200 bg-zinc-50 lg:block">
+        <aside className={cn('sticky top-0 hidden h-screen w-60 shrink-0 border-r border-zinc-200 bg-zinc-50', !immersive && 'lg:block')}>
           <SidebarContent onAddVideo={openAddVideo} />
         </aside>
 
         {/* Barre mobile */}
-        <div className="fixed inset-x-0 top-0 z-40 flex h-12 items-center justify-between border-b border-zinc-200 bg-zinc-50/90 px-4 backdrop-blur lg:hidden">
+        <div className={cn('fixed inset-x-0 top-0 z-40 flex h-12 items-center justify-between border-b border-zinc-200 bg-zinc-50/90 px-4 backdrop-blur lg:hidden', immersive && 'hidden')}>
           <Link to="/" className="flex items-center gap-2">
             <div className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-900 text-[10px] font-bold text-white">CF</div>
             <span className="text-sm font-semibold">ClipFarm</span>
@@ -166,7 +169,7 @@ export default function Layout() {
           </div>
         )}
 
-        <main className="min-w-0 flex-1 pt-12 lg:pt-0">
+        <main className={cn('min-w-0 flex-1', immersive ? 'overflow-x-hidden' : 'pt-12 lg:pt-0')}>
           <div className={fullBleed ? '' : 'mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-10 lg:py-10'}>
             <Outlet />
           </div>

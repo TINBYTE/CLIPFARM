@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Download, Loader2, Play, RotateCcw, Square, Check, AlertTriangle, Clapperboard, Copy, FileText, FolderDown, Sparkles } from 'lucide-react'
+import { ArrowLeft, Download, Loader2, Play, RotateCcw, Square, Check, AlertTriangle, Clapperboard, Copy, FileText, FolderDown, Sparkles, Type } from 'lucide-react'
 import { fetchVideo, fetchVideoClips, mediaUrl, updateCaptionsOffset } from '../api/videos'
-import { applyClipEdits, stopAllRenders, downloadClipUrl, fetchClipsByIds, videoScriptsUrl, fetchClipEdit, regenerateClipMetadata, updateClip } from '../api/clips'
-import ClipPreview, { clipWindow, wrapTitle } from '../components/ClipPreview'
+import { applyClipEdits, stopAllRenders, downloadClipUrl, fetchClipLot, videoScriptsUrl, fetchClipEdit, fetchClipVocals, regenerateClipMetadata, updateClip } from '../api/clips'
+import ClipPreview, { clipWindow, titleLines as wrapTitleLines } from '../components/ClipPreview'
+import TextStyleControls, { TimingControls } from '../components/editor/TextStyleControls'
 import StatusBadge from '../components/StatusBadge'
 import TranscriptSync from '../components/TranscriptSync'
 import { ClipFileName, DeployToggle } from '../components/ClipDeploy'
@@ -18,6 +19,7 @@ import {
   MusicSection,
   OverlaysSection,
   TrimSection,
+  VoiceOnlySection,
   normalizeExtras,
   outputSize,
 } from '../components/editor/EditorTools'
@@ -82,7 +84,11 @@ const fromSavedEdit = (edit, clip) => {
   next.render_mode = saved.extras?.output?.fit || clip?.metadata?.render_mode || DEFAULTS.render_mode
   next.extras.output.fit = next.render_mode
   // Titre identique au titre IA (ou vide) : on reste en mode « titre IA par clip ».
-  next.title_from_ai = !saved.title_text || saved.title_text === clip?.ai_title
+  // Le serveur enregistre le titre coupé à 80 caractères (et sans espaces autour) :
+  // on compare donc au titre IA coupé pareil, sinon un titre long basculait en
+  // « texte libre » et ce titre-là était incrusté sur TOUS les clips du rendu.
+  const aiTitle80 = Array.from(clip?.ai_title || '').slice(0, 80).join('').trim()
+  next.title_from_ai = !saved.title_text || saved.title_text.trim() === aiTitle80
   if (next.title_from_ai) next.title_text = ''
   return next
 }
@@ -178,9 +184,23 @@ function ClipPublishPanel({ clip, index, onSaved, notify, onOpenScript }) {
         </div>
       </div>
       <div className="mt-3.5 space-y-3">
-        <label className="block">
-          <span className="mb-1.5 block text-xs text-zinc-600">Titre</span>
+        <div>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label htmlFor={`clip-title-${clip.id}`} className="text-xs text-zinc-600">Titre <span className="text-zinc-400">(= nom du fichier téléchargé)</span></label>
+            {clip.video_title && (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 disabled:opacity-40"
+                onClick={() => setTitle(clip.video_title.slice(0, 256))}
+                disabled={title.trim() === clip.video_title.trim()}
+                title={`Reprendre le titre de la vidéo : ${clip.video_title}`}
+              >
+                <Type size={12} /> Titre de la vidéo
+              </button>
+            )}
+          </div>
           <textarea
+            id={`clip-title-${clip.id}`}
             className="input min-h-[60px] resize-y"
             dir="auto"
             rows={2}
@@ -189,7 +209,7 @@ function ClipPublishPanel({ clip, index, onSaved, notify, onOpenScript }) {
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Titre du clip"
           />
-        </label>
+        </div>
         <label className="block">
           <span className="mb-1.5 block text-xs text-zinc-600">Hashtags</span>
           <textarea
@@ -271,13 +291,10 @@ function ClipListItem({ clip, index, active, selected, selectable, onSelect, onT
 /* ------------------------------------------------------------------ Page */
 
 export default function ClipEditor() {
-  const { videoId: routeVideoId } = useParams()
+  const { videoId: routeVideoId, lotId } = useParams()
   const [params, setParams] = useSearchParams()
-  // Mode lot : /editor?clips=1,2,3 — clips de plusieurs vidéos (vidéos habillées comme clips).
-  const lotParam = routeVideoId ? '' : params.get('clips') || ''
-  const lotIds = useMemo(() => lotParam.split(',').map(Number).filter(Boolean), [lotParam])
+  // Mode lot : /editor/<lot> — clips de plusieurs vidéos (vidéos habillées comme clips).
   const isLot = !routeVideoId
-  const backTo = params.get('back') || (routeVideoId ? `/videos/${routeVideoId}` : '/videos')
   const queryClient = useQueryClient()
   const { notify } = useToast()
 
@@ -297,15 +314,16 @@ export default function ClipEditor() {
   const [previewElapsed, setPreviewElapsed] = useState(0)
   const [showSafeZones, setShowSafeZones] = useState(false)
 
-  const clipsKey = useMemo(() => (isLot ? ['clips', 'lot', lotParam] : ['video', 'clips', routeVideoId]), [isLot, lotParam, routeVideoId])
+  const clipsKey = useMemo(() => (isLot ? ['clips', 'lot', lotId] : ['video', 'clips', routeVideoId]), [isLot, lotId, routeVideoId])
   const clipsQuery = useQuery({
     queryKey: clipsKey,
-    queryFn: () => (isLot ? fetchClipsByIds(lotIds) : fetchVideoClips(routeVideoId)),
-    enabled: !isLot || lotIds.length > 0,
+    queryFn: () => (isLot ? fetchClipLot(lotId) : fetchVideoClips(routeVideoId)),
     refetchInterval: (query) => ((query.state.data?.results || []).some((c) => c.status === 'rendering') ? 2000 : false),
   })
 
   const clips = useMemo(() => clipsQuery.data?.results || [], [clipsQuery.data])
+  const lotName = isLot ? clipsQuery.data?.name : ''
+  const backTo = isLot ? clipsQuery.data?.back || '/videos' : `/videos/${routeVideoId}`
   const activeId = Number(params.get('clip')) || clips[0]?.id
   const activeIndex = Math.max(0, clips.findIndex((c) => c.id === activeId))
   const activeClip = clips[activeIndex]
@@ -400,6 +418,20 @@ export default function ClipEditor() {
     queryClient.invalidateQueries({ queryKey: ['video'] })
     queryClient.invalidateQueries({ queryKey: ['videos'] })
   }, [clips, renderBatch, notify, queryClient, clipsQuery.dataUpdatedAt])
+
+  // Voix sans musique du clip affiché (aperçu) ; relu pendant le calcul.
+  const removeMusic = Boolean(settings.extras.effects.remove_music)
+  const vocalsQuery = useQuery({
+    queryKey: ['clip-vocals', activeClip?.id],
+    queryFn: () => fetchClipVocals(activeClip.id),
+    enabled: removeMusic && Boolean(activeClip),
+    refetchInterval: (query) => (query.state.data?.status === 'processing' ? 2000 : false),
+  })
+  // Extrait raccourci / allongé ou rendu terminé : l'état de la voix a pu changer.
+  const vocalsKey = `${activeClip?.status}|${activeClip?.metadata?.start_offset}|${activeClip?.metadata?.cut_duration}`
+  useEffect(() => {
+    queryClient.invalidateQueries({ queryKey: ['clip-vocals'] })
+  }, [vocalsKey, queryClient])
 
   const rendering = clips.some((c) => c.status === 'rendering')
   const batchDone = renderBatch ? clips.filter((c) => renderBatch.ids.includes(c.id) && c.status !== 'rendering').length : 0
@@ -509,7 +541,8 @@ export default function ClipEditor() {
   }
 
   const titleText = settings.title_from_ai ? activeClip?.ai_title || video?.title || '' : settings.title_text
-  const titleLines = settings.title_enabled && titleText ? wrapTitle(titleText, settings.title_font_size, outputSize(settings.extras)[0]) : []
+  const titleLines = settings.title_enabled && titleText ? wrapTitleLines(titleText, settings.title_font_size, outputSize(settings.extras)[0], settings.extras?.title) : []
+  const updateTitleStyle = (patch) => updateExtras({ ...settings.extras, title: { ...(settings.extras?.title || {}), ...patch } })
   const titleTruncated = titleLines.length === 3 && titleLines[2].endsWith('…') && !titleText.endsWith('…')
   const win = clipWindow(activeClip)
   const canPreviewSettings = win.fromSource && Boolean(video?.video_url)
@@ -523,7 +556,7 @@ export default function ClipEditor() {
           <ArrowLeft size={16} />
         </Link>
         <div className="min-w-0 flex-1">
-          <div className="eyebrow">{isLot ? `Édition en lot · ${clips.length} vidéo${clips.length > 1 ? 's' : ''}` : 'Éditeur de clips'}</div>
+          <div className="eyebrow">{isLot ? `${lotName || 'Édition en lot'} · ${clips.length} vidéo${clips.length > 1 ? 's' : ''}` : 'Éditeur de clips'}</div>
           <div className="truncate text-sm font-medium text-zinc-900">
             {video?.title || 'Vidéo'}
             {isLot && video && (
@@ -632,6 +665,7 @@ export default function ClipEditor() {
                 renderedUrl={mediaUrl(activeClip.video_url)}
                 settings={settings}
                 extras={settings.extras}
+                vocalsUrl={removeMusic && vocalsQuery.data?.status === 'ready' ? mediaUrl(vocalsQuery.data.url) : null}
                 titleText={titleText}
                 captionsOffset={captionsOffset}
                 onTimeChange={setPreviewTime}
@@ -766,6 +800,19 @@ export default function ClipEditor() {
                   label="Fond transparent"
                 />
               </label>
+              <TextStyleControls
+                value={settings.extras?.title}
+                defaults={{ bold: false, stroke: 0 }}
+                hasBox={String(settings.title_bg_color).slice(7) !== '00'}
+                onChange={updateTitleStyle}
+              />
+              <TimingControls
+                start={settings.extras?.title?.start}
+                end={settings.extras?.title?.end}
+                onChange={updateTitleStyle}
+                previewElapsed={previewElapsed}
+                duration={win.duration / (Number(settings.speed_factor) || 1)}
+              />
             </Section>
 
             <OverlaysSection
@@ -777,6 +824,8 @@ export default function ClipEditor() {
               clipDuration={win.duration / (Number(settings.speed_factor) || 1)}
               notify={notify}
             />
+
+            <VoiceOnlySection extras={settings.extras} onExtras={updateExtras} clipId={activeClip?.id} vocals={vocalsQuery.data} notify={notify} />
 
             <MusicSection extras={settings.extras} onExtras={updateExtras} notify={notify} />
 

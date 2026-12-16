@@ -9,8 +9,11 @@ export const fetchVideoStatus = (id) => client.get(`/videos/${id}/status/`).then
 export const fetchMoments = (id, page = 1) => client.get(`/videos/${id}/moments/?page=${page}`).then((r) => r.data)
 export const fetchVideoClips = (id, page = 1) => client.get(`/videos/${id}/clips/?page=${page}`).then((r) => r.data)
 
-export const createVideo = (source_url, isPlaylist = false, folder = null) =>
-  client.post('/videos/', { source_url, is_playlist: isPlaylist, ...(folder ? { folder } : {}) }).then((r) => r.data)
+/** force : télécharger même si le lien est dans l'historique (sinon 409 already_downloaded). */
+export const createVideo = (source_url, isPlaylist = false, folder = null, force = false) =>
+  client
+    .post('/videos/', { source_url, is_playlist: isPlaylist, ...(folder ? { folder } : {}), ...(force ? { force: true } : {}) })
+    .then((r) => r.data)
 
 /** Dossiers de vidéos (imbricables). */
 export const fetchFolders = () => client.get('/videos/folders/').then((r) => r.data)
@@ -58,10 +61,11 @@ export const fetchTranscript = (id) => client.get(`/videos/${id}/transcript/`).t
 
 /** Comptes Instagram synchronisés (téléchargement des nouvelles vidéos de chaque profil). */
 export const fetchSources = () => client.get('/videos/sources/').then((r) => r.data)
-export const createSource = ({ url, folder = null, sync = true }) => client.post('/videos/sources/', { url, folder, sync }).then((r) => r.data)
+export const createSource = ({ url, folder = null, max_videos = null, sync = true }) => client.post('/videos/sources/', { url, folder, max_videos, sync }).then((r) => r.data)
 export const updateSource = (id, data) => client.patch(`/videos/sources/${id}/`, data).then((r) => r.data)
 export const deleteSource = (id) => client.delete(`/videos/sources/${id}/`).then((r) => r.data)
-export const syncSource = (id, limit = null) => client.post(`/videos/sources/${id}/sync/`, limit ? { limit } : {}).then((r) => r.data)
+/** redownload : reprend aussi les vidéos téléchargées puis supprimées. */
+export const syncSource = (id, { redownload = false } = {}) => client.post(`/videos/sources/${id}/sync/`, redownload ? { redownload } : {}).then((r) => r.data)
 export const fetchInstagramCookies = () => client.get('/videos/sources/cookies/').then((r) => r.data)
 export const uploadInstagramCookies = (file) => {
   const form = new FormData()
@@ -69,7 +73,11 @@ export const uploadInstagramCookies = (file) => {
   return client.post('/videos/sources/cookies/', form).then((r) => r.data)
 }
 
+/** Stories Instagram : téléchargées dans media/stories/<date du jour>/<compte>/. */
+export const fetchStoryJobs = () => client.get('/videos/sources/stories/').then((r) => r.data)
+export const downloadStories = ({ url = null, ids = [] }) => client.post('/videos/sources/stories/', { url, ids }).then((r) => r.data)
+
 /** Actions groupées sur les vidéos : 'delete' ou 'move' (folder = id ou null). */
 export const videoBulkAction = (action, ids, extra = {}) => client.post('/videos/bulk/', { action, ids, ...extra }).then((r) => r.data)
-/** Actions groupées sur les comptes : 'sync' (l'un après l'autre) ou 'delete'. */
+/** Actions groupées sur les comptes : 'sync' (l'un après l'autre), 'stop' ou 'delete'. */
 export const sourceBulkAction = (action, ids) => client.post('/videos/sources/bulk/', { action, ids }).then((r) => r.data)

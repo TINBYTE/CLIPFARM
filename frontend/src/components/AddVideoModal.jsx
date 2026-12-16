@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link2, Loader2 } from 'lucide-react'
 import { createVideo, fetchFolders } from '../api/videos'
 import { Modal } from './ui'
+import AlreadyDownloadedModal, { alreadyDownloadedInfo } from './AlreadyDownloadedModal'
 
 /**
  * Ajout d'une vidéo (URL YouTube ou playlist). Le champ est focalisé à
@@ -15,22 +16,36 @@ export default function AddVideoModal({ onClose, onCreated, defaultFolder = null
   const [isPlaylist, setIsPlaylist] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [duplicate, setDuplicate] = useState(null) // lien déjà dans l'historique des téléchargements
 
   const looksLikePlaylist = /[?&]list=/.test(url)
 
-  const submit = async (event) => {
+  const submit = async (event, force = false) => {
     event?.preventDefault()
-    if (!url.trim() || loading) return
+    if (!url.trim() || (loading && !force)) return
     setLoading(true)
     setError(null)
     try {
-      const video = await createVideo(url.trim(), isPlaylist, folder ? Number(folder) : null)
+      const video = await createVideo(url.trim(), isPlaylist, folder ? Number(folder) : null, force)
+      setDuplicate(null)
       onCreated?.(video)
     } catch (e) {
+      const info = alreadyDownloadedInfo(e)
+      if (info && !force) {
+        setDuplicate(info)
+        setLoading(false)
+        return
+      }
+      setDuplicate(null)
       const data = e.response?.data
       setError(data?.source_url?.[0] || data?.detail || data?.error || 'Impossible d’ajouter cette vidéo.')
       setLoading(false)
     }
+  }
+
+  // Déjà téléchargée : on remplace la fenêtre par la question ; refuser ferme tout.
+  if (duplicate) {
+    return <AlreadyDownloadedModal info={duplicate} busy={loading} onAccept={() => submit(null, true)} onRefuse={onClose} />
   }
 
   return (

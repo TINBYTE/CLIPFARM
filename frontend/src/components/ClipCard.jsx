@@ -9,6 +9,28 @@ import { formatDuration } from './ui'
 import { SelectBox } from './Selection'
 import { cn } from '../lib/utils'
 
+const YT_LABELS = { queued: 'YouTube : en attente', uploading: 'YouTube : envoi…', done: 'Sur YouTube', error: 'YouTube : erreur' }
+
+/** Pastille de l'envoi YouTube (lien vers la vidéo une fois envoyée). */
+function YouTubeBadge({ upload }) {
+  const label = upload.status === 'uploading' ? `YouTube : ${upload.progress}%` : YT_LABELS[upload.status] || 'YouTube'
+  const when = upload.planned_at ? new Date(upload.planned_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''
+  const title = upload.status === 'error' ? upload.message : upload.publish_at ? `Publication programmée le ${when}` : when ? `Privé — à publier vers le ${when}` : label
+  const className = cn(
+    'absolute right-2 top-2 z-[6] rounded-full px-2 py-0.5 text-[10px] font-medium text-white shadow',
+    upload.status === 'done' ? 'bg-red-600 hover:bg-red-700' : upload.status === 'error' ? 'bg-rose-700' : 'bg-zinc-700'
+  )
+  return upload.url ? (
+    <a href={upload.url} target="_blank" rel="noreferrer" className={className} title={title} onClick={(e) => e.stopPropagation()}>
+      {label}
+    </a>
+  ) : (
+    <div className={cn(className, 'pointer-events-auto')} title={title}>
+      {label}
+    </div>
+  )
+}
+
 const clipState = (clip) => (clip.status === 'rendering' ? 'rendering' : clip.status === 'error' ? 'error' : clip.is_rendered ? 'rendered' : 'cut')
 
 /**
@@ -51,10 +73,14 @@ export default function ClipCard({ clip, index, videoId, onRegenerate, onDelete,
         <div className="pointer-events-none absolute left-2 top-2">
           <StatusBadge status={clipState(clip)} size="sm" className="bg-white/90 backdrop-blur" />
         </div>
-        {clip.is_deployed && (
-          <div className="pointer-events-none absolute right-2 top-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white shadow">
-            Déployé
-          </div>
+        {clip.youtube && clip.youtube.status !== 'cancelled' ? (
+          <YouTubeBadge upload={clip.youtube} />
+        ) : (
+          clip.is_deployed && (
+            <div className="pointer-events-none absolute right-2 top-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white shadow">
+              Déployé
+            </div>
+          )
         )}
       </div>
 

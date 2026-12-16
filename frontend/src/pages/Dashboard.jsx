@@ -6,6 +6,7 @@ import client from '../api/client'
 import { createVideo, fetchVideos } from '../api/videos'
 import StatusBadge from '../components/StatusBadge'
 import VideoThumb from '../components/VideoThumb'
+import AlreadyDownloadedModal, { alreadyDownloadedInfo } from '../components/AlreadyDownloadedModal'
 import { EmptyState, ErrorState, PageHeader, formatDate, isRunning, useToast } from '../components/ui'
 
 const STATS = [
@@ -19,19 +20,28 @@ const STATS = [
 function QuickAdd() {
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState(false)
+  const [duplicate, setDuplicate] = useState(null) // lien déjà dans l'historique des téléchargements
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { notify } = useToast()
 
-  const submit = async (e) => {
-    e.preventDefault()
-    if (!url.trim() || busy) return
+  const submit = async (e, force = false) => {
+    e?.preventDefault()
+    if (!url.trim() || (busy && !force)) return
     setBusy(true)
     try {
-      const video = await createVideo(url.trim(), false)
+      const video = await createVideo(url.trim(), false, null, force)
+      setDuplicate(null)
       queryClient.invalidateQueries({ queryKey: ['videos'] })
       navigate(`/videos/${video.id}`)
     } catch (err) {
+      const info = alreadyDownloadedInfo(err)
+      if (info && !force) {
+        setDuplicate(info)
+        setBusy(false)
+        return
+      }
+      setDuplicate(null)
       const data = err.response?.data
       notify(data?.source_url?.[0] || data?.detail || 'Impossible d’ajouter cette vidéo.', 'error')
       setBusy(false)
@@ -39,6 +49,10 @@ function QuickAdd() {
   }
 
   return (
+    <>
+    {duplicate && (
+      <AlreadyDownloadedModal info={duplicate} busy={busy} onAccept={() => submit(null, true)} onRefuse={() => setDuplicate(null)} />
+    )}
     <form onSubmit={submit} className="card flex items-center gap-2 p-2 pl-3.5">
       <Link2 size={16} className="shrink-0 text-zinc-400" />
       <input
@@ -54,6 +68,7 @@ function QuickAdd() {
         Ajouter
       </button>
     </form>
+    </>
   )
 }
 

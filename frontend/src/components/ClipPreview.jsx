@@ -3,6 +3,7 @@ import { Pause, Play, Volume2, VolumeX } from 'lucide-react'
 import { formatDuration } from './ui'
 import { mediaUrl } from '../api/videos'
 import { outputSize } from './editor/EditorTools'
+import { animState, charWidth, textCss, textStyle } from '../lib/textStyle'
 
 /*
  * Aperçu de l'habillage, à l'échelle du rendu final (1080x1920).
@@ -44,8 +45,8 @@ export function captionChunks(text, start, end, maxLen = CAPTION_CHUNK_CHARS) {
 }
 
 /** Même règle que wrap_title (vertical_editor.py) : lignes à la largeur de sortie, 3 lignes max. */
-export function wrapTitle(text, fontSize, width = OUT_W) {
-  const maxChars = Math.max(8, Math.floor((width - 2 * 60) / (fontSize * 0.56)))
+export function wrapTitle(text, fontSize, width = OUT_W, charW = 0.56) {
+  const maxChars = Math.max(8, Math.floor((width - 2 * 60) / (fontSize * charW)))
   const lines = []
   let current = ''
   for (const word of (text || '').split(/\s+/).filter(Boolean)) {
@@ -63,6 +64,54 @@ export function wrapTitle(text, fontSize, width = OUT_W) {
     lines[2] = `${lines[2].replace(/[ .,;:]+$/, '')}…`
   }
   return lines
+}
+
+/** Lignes du titre telles que le rendu les dessine (majuscules et largeur de la police comprises). */
+export function titleLines(text, fontSize, width, rawStyle) {
+  const style = textStyle(rawStyle, TITLE_DEFAULTS)
+  const value = style.uppercase ? String(text || '').toUpperCase() : text
+  return wrapTitle(value, fontSize, width, charWidth(style))
+}
+
+const TITLE_DEFAULTS = { bold: false, stroke: 0 }
+const TITLE_EDGE_MARGIN = 40
+
+/**
+ * Titre de l'aperçu (clips et montages), même placement que le rendu :
+ * boîte dont le haut est à ``y - 18`` px, centrée ou calée à 40 px d'un bord.
+ * ``animate`` : animations jouées (lecture en cours) ; à l'arrêt, le titre reste visible.
+ */
+export function TitleOverlay({ text, size, y, color, bg, rawStyle, scale, outW, outH, elapsed, total, animate }) {
+  const style = textStyle(rawStyle, TITLE_DEFAULTS)
+  const start = Number(rawStyle?.start) || 0
+  const end = rawStyle?.end == null || rawStyle?.end === '' ? total || Infinity : Number(rawStyle.end)
+  const visible = elapsed >= start && elapsed <= end
+  const anim = animate && visible && Number.isFinite(end) ? animState(style, elapsed, start, end, outW, outH) : null
+  const justify = { left: 'flex-start', right: 'flex-end' }[style.align] || 'center'
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-0 flex"
+      style={{ top: (y - TITLE_BOX_BORDER) * scale, justifyContent: justify, padding: `0 ${TITLE_EDGE_MARGIN * scale}px` }}
+    >
+      <span
+        className="whitespace-pre"
+        dir="auto"
+        style={{
+          display: 'inline-block',
+          fontSize: size * scale,
+          lineHeight: 1.2,
+          color: hexToRgba(color, '#ffffff'),
+          background: hexToRgba(bg, '#000000cc'),
+          padding: TITLE_BOX_BORDER * scale,
+          ...textCss(style, size, scale),
+          opacity: visible ? anim?.opacity ?? 1 : 0.3,
+          transform: anim ? `translate(${anim.dx * scale}px, ${anim.dy * scale}px) scale(${anim.scale})` : undefined,
+        }}
+      >
+        {titleLines(text, size, outW, rawStyle).join('\n')}
+      </span>
+    </div>
+  )
 }
 
 /** #RRGGBB ou #RRGGBBAA -> rgba() */
@@ -93,6 +142,7 @@ export default function ClipPreview({
   clip,
   sourceUrl,
   renderedUrl,
+  vocalsUrl = null,
   settings,
   extras,
   mode = 'preview',
@@ -110,6 +160,7 @@ export default function ClipPreview({
   const fgRef = useRef(null)
   const bgRef = useRef(null)
   const musicRef = useRef(null)
+  const vocalsRef = useRef(null)
   const dragRef = useRef(null)
   const [frameHeight, setFrameHeight] = useState(maxHeight)
   const [playing, setPlaying] = useState(false)
@@ -175,6 +226,8 @@ export default function ClipPreview({
   const music = extras?.music
   const musicSrc = !showRendered && music?.enabled && music?.url ? mediaUrl(music.url) : null
 
+  const voiceSrc = showRendered ? null : vocalsUrl
+
   const togglePlay = useCallback(() => {
     const video = fgRef.current
     if (!video) return
@@ -203,6 +256,22 @@ export default function ClipPreview({
       audio.pause()
     }
   }, [playing, musicSrc, music?.volume, music?.start, muted, rangeStart, speed])
+
+  // Voix sans musique : remplace le son de la vidéo, calée sur l'image (début du fichier = début du clip).
+  useEffect(() => {
+    const audio = vocalsRef.current
+    if (!audio) return
+    audio.muted = muted
+    audio.volume = Math.max(0, Math.min(1, Number(extras?.effects?.voice_volume ?? 1)))
+    audio.playbackRate = speed
+    if (playing && voiceSrc) {
+      const target = Math.max(0, (fgRef.current?.currentTime ?? rangeStart) - rangeStart)
+      if (Math.abs(audio.currentTime - target) > 0.2) audio.currentTime = target
+      if (audio.paused) audio.play().catch(() => {})
+    } else {
+      audio.pause()
+    }
+  }, [playing, voiceSrc, time, muted, rangeStart, speed, extras?.effects?.voice_volume])
 
   // Espace = lecture/pause (hors champs de saisie)
   useEffect(() => {
@@ -280,6 +349,7 @@ export default function ClipPreview({
         onPointerCancel={endDrag}
       >
         {musicSrc && <audio ref={musicRef} src={musicSrc} loop preload="auto" />}
+        {voiceSrc && <audio ref={vocalsRef} src={voiceSrc} preload="auto" />}
         {!src ? (
           <div className="flex h-full items-center justify-center px-6 text-center text-xs text-zinc-400">Vidéo indisponible</div>
         ) : showRendered ? (
@@ -315,7 +385,7 @@ export default function ClipPreview({
               ref={fgRef}
               key={`fg-${src}`}
               src={src}
-              muted={muted}
+              muted={muted || Boolean(voiceSrc)}
               playsInline
               preload="metadata"
               className={`absolute inset-0 h-full w-full ${fgFit}`}
@@ -334,22 +404,20 @@ export default function ClipPreview({
               ))}
 
             {settings.title_enabled && titleText && (
-              <div className="pointer-events-none absolute inset-x-0 flex justify-center" style={{ top: (titleY - TITLE_BOX_BORDER) * scale }}>
-                <span
-                  className="whitespace-pre text-center"
-                  style={{
-                    display: 'inline-block',
-                    fontFamily: 'Arial, "DejaVu Sans", sans-serif',
-                    fontSize: titleSize * scale,
-                    lineHeight: 1.2,
-                    color: hexToRgba(settings.title_color, '#ffffff'),
-                    background: hexToRgba(settings.title_bg_color, '#000000cc'),
-                    padding: TITLE_BOX_BORDER * scale,
-                  }}
-                >
-                  {wrapTitle(titleText, titleSize, outW).join('\n')}
-                </span>
-              </div>
+              <TitleOverlay
+                text={titleText}
+                size={titleSize}
+                y={titleY}
+                color={settings.title_color}
+                bg={settings.title_bg_color}
+                rawStyle={extras?.title}
+                scale={scale}
+                outW={outW}
+                outH={outH}
+                elapsed={elapsed}
+                total={total}
+                animate={playing}
+              />
             )}
 
             {settings.captions_enabled && captionText && (
@@ -385,7 +453,7 @@ export default function ClipPreview({
             {overlays
               .filter((o) => o.type === 'text')
               .map((o) => (
-                <OverlayItem key={o.id} overlay={o} scale={scale} outW={outW} outH={outH} elapsed={elapsed} selected={o.id === selectedOverlayId} onPointerDown={startDrag} />
+                <OverlayItem key={o.id} overlay={o} scale={scale} outW={outW} outH={outH} elapsed={elapsed} total={total} animate={playing} selected={o.id === selectedOverlayId} onPointerDown={startDrag} />
               ))}
 
             {bar.enabled && (
@@ -450,41 +518,47 @@ export default function ClipPreview({
 
 
 /** Élément ajouté (texte, emoji, image), déplaçable à la souris dans l'aperçu. */
-function OverlayItem({ overlay: o, scale, outW, outH, elapsed, selected, onPointerDown }) {
-  const visible = elapsed >= (Number(o.start) || 0) && (o.end == null || o.end === '' || elapsed <= Number(o.end))
+export function OverlayItem({ overlay: o, scale, outW, outH, elapsed, total, animate, selected, onPointerDown }) {
+  const start = Number(o.start) || 0
+  const end = o.end == null || o.end === '' ? total || Infinity : Number(o.end)
+  const visible = elapsed >= start && elapsed <= end
   if (!visible && !selected) return null
+  const isText = o.type === 'text'
+  const bg = String(o.bg_color || '#00000000')
+  const noBox = bg.length === 9 && bg.toLowerCase().endsWith('00')
+  const tStyle = isText ? textStyle(o, { bold: o.bold ?? true, stroke: noBox ? 3 : 0 }) : null
+  // Animations jouées pendant la lecture seulement : à l'arrêt, l'élément reste visible pour le placer.
+  const anim = isText && animate && visible && Number.isFinite(end) ? animState(tStyle, elapsed, start, end, outW, outH) : null
   const style = {
     left: (Number(o.x) || 0.5) * outW * scale,
     top: (Number(o.y) || 0.5) * outH * scale,
-    transform: 'translate(-50%, -50%)',
-    opacity: visible ? Number(o.opacity ?? 1) : 0.35,
+    transform: anim
+      ? `translate(calc(-50% + ${anim.dx * scale}px), calc(-50% + ${anim.dy * scale}px)) scale(${anim.scale})`
+      : 'translate(-50%, -50%)',
+    opacity: visible ? Number(o.opacity ?? 1) * (anim?.opacity ?? 1) : 0.35,
     touchAction: 'none',
   }
   const ring = selected ? 'outline outline-2 outline-offset-2 outline-sky-400' : 'hover:outline hover:outline-1 hover:outline-white/70'
-  if (o.type === 'text') {
+  if (isText) {
     const size = Number(o.font_size || 64)
-    const bg = String(o.bg_color || '#00000000')
-    const noBox = bg.length === 9 && bg.toLowerCase().endsWith('00')
     return (
       <div
-        className={`absolute cursor-move select-none whitespace-pre-wrap text-center ${ring}`}
+        className={`absolute cursor-move select-none whitespace-pre-wrap ${ring}`}
         style={{
           ...style,
           maxWidth: outW * scale * 0.95,
-          fontFamily: 'Arial, "DejaVu Sans", sans-serif',
-          fontWeight: o.bold === false ? 400 : 700,
           fontSize: size * scale,
           lineHeight: 1.15,
           color: hexToRgba(o.color, '#ffffff'),
           background: noBox ? 'transparent' : hexToRgba(bg, '#000000b3'),
           padding: noBox ? 0 : Math.max(8, size / 4) * scale,
-          textShadow: noBox ? '0 0 3px #000, 0 0 3px #000, 0 0 3px #000' : 'none',
+          ...textCss(tStyle, size, scale),
         }}
         dir="auto"
         onPointerDown={(e) => onPointerDown(e, o)}
         onClick={(e) => e.stopPropagation()}
       >
-        {(o.text || '').replace(/\p{Extended_Pictographic}/gu, '')}
+        {o.text || ''}
       </div>
     )
   }
@@ -501,7 +575,7 @@ function OverlayItem({ overlay: o, scale, outW, outH, elapsed, selected, onPoint
 }
 
 /** Barre de progression : en haut, en bas, ou autour du cadre (même tracé que le rendu ffmpeg). */
-function ProgressBar({ position, thickness, color, progress, width, height }) {
+export function ProgressBar({ position, thickness, color, progress, width, height }) {
   const base = { position: 'absolute', background: color, pointerEvents: 'none' }
   if (position !== 'border') {
     return <div style={{ ...base, left: 0, [position === 'top' ? 'top' : 'bottom']: 0, height: thickness, width: `${progress * 100}%` }} />

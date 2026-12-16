@@ -5,6 +5,7 @@ import {
   Crop,
   Image as ImageIcon,
   Loader2,
+  Mic,
   Music2,
   Pause,
   Play,
@@ -16,10 +17,17 @@ import {
   Type,
   Upload,
 } from 'lucide-react'
-import { fetchAssets, updateClipWindow, uploadAsset } from '../../api/clips'
+import { fetchAssets, startClipVocals, updateClipWindow, uploadAsset } from '../../api/clips'
 import { mediaUrl } from '../../api/videos'
 import { cn } from '../../lib/utils'
 import { ColorRow, Section, Segmented, SecondsInput, Slider, Toggle, formatSeconds } from './controls'
+import TextStyleControls, { TimingControls } from './TextStyleControls'
+
+/** Texte libre avec un fond visible (sinon : contour noir par défaut). */
+export const textHasBox = (o) => {
+  const bg = String(o?.bg_color || '#00000000')
+  return !(bg.length === 9 && bg.toLowerCase().endsWith('00'))
+}
 
 /* ------------------------------------------------------------------ Modèle des réglages avancés */
 
@@ -43,12 +51,15 @@ export const DEFAULT_EXTRAS = {
   output: { preset: '9x16', fit: 'blur', quality: 'standard' },
   music: { enabled: false, path: '', name: '', url: '', volume: 0.25, start: 0, fade_in: 0.5, fade_out: 1.5, ducking: true },
   overlays: [],
+  // Style du titre (police, contour, ombre, animations, start/end) — cf. lib/textStyle.js
+  title: {},
   effects: {
     progress_bar: { enabled: false, color: '#facc15', height: 12, position: 'bottom' },
     zoom: { enabled: false, amount: 0.08 },
     fade: false,
     loudnorm: true,
     voice_volume: 1,
+    remove_music: false,
   },
 }
 
@@ -59,6 +70,7 @@ export function normalizeExtras(saved) {
     output: { ...DEFAULT_EXTRAS.output, ...(s.output || {}) },
     music: { ...DEFAULT_EXTRAS.music, ...(s.music || {}) },
     overlays: Array.isArray(s.overlays) ? s.overlays : [],
+    title: { ...(s.title || {}) },
     effects: {
       ...DEFAULT_EXTRAS.effects,
       ...(s.effects || {}),
@@ -283,6 +295,36 @@ function AssetPicker({ kind, selectedPath, onPick, notify }) {
   )
 }
 
+/* ------------------------------------------------------------------ Voix seule */
+
+/** Retire la musique d'origine. clipId / vocals absents (montage) : pas d'aperçu, appliqué au rendu. */
+export function VoiceOnlySection({ extras, onExtras, clipId, vocals, notify }) {
+  const queryClient = useQueryClient()
+  const enabled = Boolean(extras.effects.remove_music)
+  const prepare = useMutation({
+    mutationFn: () => startClipVocals(clipId),
+    onSuccess: (data) => queryClient.setQueryData(['clip-vocals', clipId], data),
+    onError: (error) => notify?.(error.response?.data?.error || 'Aperçu impossible.', 'error'),
+  })
+  const status = vocals?.status
+  const busy = prepare.isPending || status === 'processing'
+  return (
+    <Section title="Voix seule (sans musique)" icon={Mic} enabled={enabled} defaultOpen={enabled} onToggle={(v) => onExtras({ ...extras, effects: { ...extras.effects, remove_music: v } })}>
+      <p className="text-[11px] text-zinc-500">
+        La musique et les bruits de fond d’origine sont retirés au rendu, seule la voix reste. Ajoute ensuite ta musique dans « Musique de fond ». Compte environ 2 minutes de calcul par minute de vidéo, une seule fois par extrait.
+      </p>
+      {clipId && status === 'ready' && <p className="text-[11px] font-medium text-emerald-700">Voix prête : active le son de l’aperçu pour l’écouter.</p>}
+      {clipId && status === 'error' && <p className="text-[11px] text-red-600">{vocals.error}</p>}
+      {clipId && status && !['ready', 'unavailable'].includes(status) && (
+        <button type="button" className="action-button-secondary btn-sm w-full" onClick={() => prepare.mutate()} disabled={busy}>
+          {busy ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+          {busy ? 'Séparation de la voix…' : 'Préparer l’aperçu sans musique'}
+        </button>
+      )}
+    </Section>
+  )
+}
+
 /* ------------------------------------------------------------------ Musique */
 
 export function MusicSection({ extras, onExtras, notify }) {
@@ -411,14 +453,16 @@ export function OverlaysSection({ extras, onExtras, selectedId, onSelect, previe
                   </button>
                 ))}
               </div>
-              {/\p{Extended_Pictographic}/u.test(selected.text || '') && (
-                <p className="text-[11px] text-amber-700">Les emojis ne s’affichent pas dans un texte : ajoute-les avec l’outil Emoji.</p>
-              )}
               <Slider label="Taille" value={selected.font_size || 64} min={24} max={180} onChange={(v) => update(selected.id, { font_size: v })} format={(v) => `${v}px`} />
               <ColorRow label="Texte" value={selected.color || '#ffffff'} swatches={CAPTION_COLORS} onChange={(v) => update(selected.id, { color: v })} />
               <ColorRow label="Fond" value={selected.bg_color || '#00000000'} swatches={BG_COLORS} alpha onChange={(v) => update(selected.id, { bg_color: v.length === 7 ? `${v}ff` : v })} />
-              <Toggle label="Sans fond (contour noir)" checked={String(selected.bg_color || '').slice(7) === '00'} onChange={(v) => update(selected.id, { bg_color: `${String(selected.bg_color || '#000000').slice(0, 7)}${v ? '00' : 'ff'}` })} />
-              <Toggle label="Gras" checked={selected.bold !== false} onChange={(v) => update(selected.id, { bold: v })} />
+              <Toggle label="Sans fond" checked={!textHasBox(selected)} onChange={(v) => update(selected.id, { bg_color: `${String(selected.bg_color || '#000000').slice(0, 7)}${v ? '00' : 'ff'}` })} />
+              <TextStyleControls
+                value={selected}
+                defaults={{ bold: true, stroke: textHasBox(selected) ? 0 : 3 }}
+                hasBox={textHasBox(selected)}
+                onChange={(patch) => update(selected.id, patch)}
+              />
             </>
           )}
           {selected.type !== 'text' && (
@@ -431,21 +475,7 @@ export function OverlaysSection({ extras, onExtras, selectedId, onSelect, previe
             <Slider label="Position X" value={Math.round(selected.x * 100)} min={0} max={100} onChange={(v) => update(selected.id, { x: v / 100 })} format={(v) => `${v} %`} />
             <Slider label="Position Y" value={Math.round(selected.y * 100)} min={0} max={100} onChange={(v) => update(selected.id, { y: v / 100 })} format={(v) => `${v} %`} />
           </div>
-          <div className="grid grid-cols-2 gap-2 text-[11px] text-zinc-500">
-            <label className="space-y-1">
-              <span>Apparaît à (s)</span>
-              <SecondsInput value={selected.start || 0} onChange={(v) => update(selected.id, { start: v ?? 0 })} />
-            </label>
-            <label className="space-y-1">
-              <span>Disparaît à (vide = fin)</span>
-              <SecondsInput value={selected.end} placeholder="fin" onChange={(v) => update(selected.id, { end: v })} />
-            </label>
-          </div>
-          <div className="flex flex-wrap gap-1">
-            <button type="button" className="action-button-ghost btn-sm" onClick={() => update(selected.id, { start: Math.max(0, Number(previewElapsed.toFixed(1))) })}>Début = lecture</button>
-            <button type="button" className="action-button-ghost btn-sm" onClick={() => update(selected.id, { end: Math.min(clipDuration || 9999, Number(previewElapsed.toFixed(1))) })}>Fin = lecture</button>
-            <button type="button" className="action-button-ghost btn-sm" onClick={() => update(selected.id, { start: 0, end: null })}>Tout le clip</button>
-          </div>
+          <TimingControls start={selected.start} end={selected.end} onChange={(patch) => update(selected.id, patch)} previewElapsed={previewElapsed} duration={clipDuration} />
         </div>
       )}
     </Section>

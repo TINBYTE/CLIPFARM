@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronLeft,
@@ -26,6 +26,7 @@ import {
   videoBulkAction,
 } from '../api/videos'
 import { createWholeClips } from '../api/clips'
+import { useOpenLot } from '../lib/useOpenLot'
 import { BulkButton, SelectBox, SelectToggle, SelectionBar, useSelection } from '../components/Selection'
 import StatusBadge from '../components/StatusBadge'
 import VideoThumb from '../components/VideoThumb'
@@ -88,8 +89,7 @@ export default function Videos() {
   const queryClient = useQueryClient()
   const { openAddVideo } = useShell()
   const { notify } = useToast()
-  const navigate = useNavigate()
-  const location = useLocation()
+  const openLot = useOpenLot()
   // Sélection multiple : éditer comme clips, déplacer, supprimer.
   const selection = useSelection()
   const selecting = selection.selecting
@@ -141,9 +141,13 @@ export default function Videos() {
   }
 
   const wholeMutation = useMutation({
-    mutationFn: createWholeClips,
-    onSuccess: (data) => {
+    mutationFn: async (selected) => {
+      const data = await createWholeClips(selected)
       const ids = (data.clips || []).map((c) => c.id)
+      if (ids.length) await openLot(ids, q ? '' : current?.path || '')
+      return { ids, skipped: data.skipped }
+    },
+    onSuccess: ({ ids, ...data }) => {
       const skipped = data.skipped || []
       if (skipped.length) {
         notify(`${skipped.length} vidéo(s) ignorée(s) : ${skipped[0].error}${skipped.length > 1 ? '…' : ''}`, ids.length ? 'info' : 'error')
@@ -151,7 +155,6 @@ export default function Videos() {
       if (!ids.length) return
       refresh()
       selection.stop()
-      navigate(`/editor?clips=${ids.join(',')}&back=${encodeURIComponent(location.pathname + location.search)}`)
     },
     onError: (error) => notify(errorText(error, 'Impossible de préparer les clips.'), 'error'),
   })

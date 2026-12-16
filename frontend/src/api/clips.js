@@ -22,13 +22,9 @@ export const applyClipEdits = (videoId, { clipIds = null, settings }) =>
 /** Arrête tous les rendus de clips en cours ou en attente. Renvoie { stopped }. */
 export const stopAllRenders = () => client.post('/videos/clips/render/stop/').then((r) => r.data)
 
-/** Clips donnés par leurs id (éditeur en lot), dans l'ordre demandé. */
-export const fetchClipsByIds = (ids) =>
-  client.get('/videos/clips/', { params: { ids: ids.join(',') } }).then((r) => {
-    const order = new Map(ids.map((id, i) => [Number(id), i]))
-    const results = [...(r.data.results || [])].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
-    return { ...r.data, results }
-  })
+/** Lot de clips enregistré côté serveur : l'éditeur s'ouvre avec un lien court (/editor/<id>). */
+export const createClipLot = ({ ids, name = '', back = '' }) => client.post('/videos/clips/lots/', { ids, name, back }).then((r) => r.data)
+export const fetchClipLot = (lotId) => client.get(`/videos/clips/lots/${lotId}/`).then((r) => r.data)
 
 /** Vidéos choisies (ou tout un dossier) -> un clip « vidéo entière » chacune, sans découpe. */
 export const createWholeClips = ({ videoIds = [], folder = null }) =>
@@ -42,6 +38,10 @@ export const uploadAsset = (kind, file) => {
   form.append('file', file)
   return client.post('/videos/assets/', form).then((r) => r.data)
 }
+
+/** « Voix seule » (musique retirée) : { status: idle|processing|ready|error|unavailable, url?, error? }. */
+export const fetchClipVocals = (id) => client.get(`/videos/clips/${id}/vocals/`).then((r) => r.data)
+export const startClipVocals = (id) => client.post(`/videos/clips/${id}/vocals/`).then((r) => r.data)
 
 /** Raccourcir / allonger un clip : bornes en secondes dans la vidéo source. */
 export const updateClipWindow = (id, start, end) => client.patch(`/videos/clips/${id}/window/`, { start, end }).then((r) => r.data)

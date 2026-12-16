@@ -1,14 +1,18 @@
-import React, { useMemo } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clapperboard, ChevronLeft, ChevronRight, Download, Folder as FolderIcon, Loader2, Paintbrush } from 'lucide-react'
+import { Clapperboard, ChevronLeft, ChevronRight, Download, Folder as FolderIcon, Loader2, Paintbrush, Scissors } from 'lucide-react'
 import client from '../api/client'
 import { fetchFolders, fetchVideos, folderClipsZipUrl } from '../api/videos'
 import { cn } from '../lib/utils'
+import { useOpenLot } from '../lib/useOpenLot'
 import { deleteClip, regenerateClipMetadata } from '../api/clips'
 import ClipCard from '../components/ClipCard'
+import MontageResults from '../components/MontageResults'
+import { fetchMontages } from '../api/montages'
 import { ClipBulkActions, SelectToggle, SelectionBar, useSelection } from '../components/Selection'
 import { EmptyState, ErrorState, PageHeader, useToast } from '../components/ui'
+import YouTubeDeployModal, { PENDING_KEY, YouTubeIcon } from '../components/YouTubeDeployModal'
 
 const PAGE_SIZE = 20
 const STATES = [
@@ -28,14 +32,41 @@ export default function Clips() {
   const state = params.get('state') ?? 'ready'
   const videoId = params.get('video') || ''
   const showAll = params.get('view') === 'all'
+  const showMontages = params.get('view') === 'montages'
   const flat = showAll || Boolean(videoId)
   const folderId = params.get('folder') ? Number(params.get('folder')) : null
   const page = Math.max(1, Number(params.get('page')) || 1)
   const queryClient = useQueryClient()
   const { notify } = useToast()
-  const navigate = useNavigate()
-  const location = useLocation()
+  const openLot = useOpenLot()
   const selection = useSelection()
+  const [youtubeIds, setYoutubeIds] = useState(null)
+
+  // Retour de la page d'autorisation Google : message, puis réouverture de la fenêtre avec la même sélection.
+  useEffect(() => {
+    const connected = params.get('youtube') === 'connected'
+    const error = params.get('youtube_error')
+    if (!connected && !error) return
+    if (connected) notify('Chaîne YouTube connectée.', 'success')
+    if (error) notify(error, 'error')
+    let pending = []
+    try {
+      pending = JSON.parse(sessionStorage.getItem(PENDING_KEY)) || []
+    } catch {
+      pending = []
+    }
+    sessionStorage.removeItem(PENDING_KEY)
+    if (pending.length) setYoutubeIds(pending)
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p)
+        next.delete('youtube')
+        next.delete('youtube_error')
+        return next
+      },
+      { replace: true }
+    )
+  }, [params, setParams, notify])
 
   const setFilter = (key, value) =>
     setParams((p) => {
@@ -53,6 +84,15 @@ export default function Clips() {
       if (id) next.set('folder', String(id))
       return next
     })
+
+  // Rendus de la page Montage (vue « Montages »).
+  const montagesQuery = useQuery({
+    queryKey: ['montages'],
+    queryFn: fetchMontages,
+    refetchInterval: (q) => ((q.state.data || []).some((m) => ['queued', 'rendering'].includes(m.status)) ? 3000 : false),
+  })
+  const montages = montagesQuery.data || []
+  const renderedMontages = montages.filter((m) => m.output_url).length
 
   const foldersQuery = useQuery({ queryKey: ['folders'], queryFn: fetchFolders })
   const countsQuery = useQuery({
@@ -96,7 +136,8 @@ export default function Clips() {
       client
         .get('/videos/clips/', { params: { state: state || undefined, video: videoId || undefined, folder: flat ? undefined : folderId || 'root', page } })
         .then((r) => r.data),
-    refetchInterval: (q) => ((q.state.data?.results || []).some((c) => c.status === 'rendering') ? 3000 : false),
+    refetchInterval: (q) =>
+      (q.state.data?.results || []).some((c) => c.status === 'rendering' || ['queued', 'uploading'].includes(c.youtube?.status)) ? 3000 : false,
     placeholderData: (previous) => previous,
   })
 
@@ -125,12 +166,12 @@ export default function Clips() {
     mutationFn: () =>
       client
         .get('/videos/clips/', { params: { ids_only: 1, state: state || undefined, video: videoId || undefined, folder: flat ? undefined : folderId || 'root' } })
-        .then((r) => r.data.ids || []),
-    onSuccess: (ids) => {
-      if (!ids.length) return notify('Aucun clip à éditer.', 'info')
-      if (ids.length >= 500) notify('Les 500 premiers clips sont ouverts.', 'info')
-      navigate(`/editor?clips=${ids.join(',')}&back=${encodeURIComponent(location.pathname + location.search)}`)
-    },
+        .then(async (r) => {
+          const ids = r.data.ids || []
+          if (!ids.length) return notify('Aucun clip à éditer.', 'info')
+          if (ids.length >= 500) notify('Les 500 premiers clips sont ouverts.', 'info')
+          return openLot(ids, flat ? '' : current?.path || '')
+        }),
     onError: () => notify('Impossible d’ouvrir l’éditeur en lot.', 'error'),
   })
 
@@ -142,6 +183,31 @@ export default function Clips() {
     } catch {
       notify('Régénération impossible.', 'error')
     }
+  }
+
+  const viewSwitch = (
+    <div className="segmented" role="group" aria-label="Affichage">
+      <button aria-pressed={!showAll && !showMontages} onClick={() => goFolder(showMontages ? null : folderId)}>Par dossier</button>
+      <button aria-pressed={showAll} onClick={() => setParams({ view: 'all', state })}>Tout</button>
+      <button aria-pressed={showMontages} onClick={() => setParams({ view: 'montages' })} title="Vidéos rendues depuis la page Montage">
+        <Scissors size={13} className="mr-1 inline" />
+        Montages{renderedMontages ? ` (${renderedMontages})` : ''}
+      </button>
+    </div>
+  )
+
+  if (showMontages) {
+    return (
+      <div>
+        <PageHeader title="Montages" subtitle={`${renderedMontages} montage${renderedMontages > 1 ? 's' : ''} rendu${renderedMontages > 1 ? 's' : ''}`}>
+          <Link className="action-button-secondary" to="/montage">
+            <Scissors size={14} /> Page Montage
+          </Link>
+        </PageHeader>
+        <div className="mb-5 flex flex-wrap items-center gap-2">{viewSwitch}</div>
+        <MontageResults montages={montages} loading={montagesQuery.isLoading} />
+      </div>
+    )
   }
 
   return (
@@ -167,6 +233,19 @@ export default function Clips() {
           )
         }
       >
+        {!selection.selecting && (
+          <button
+            className="action-button-secondary"
+            onClick={() => {
+              selection.start()
+              if (state !== 'to_deploy') setFilter('state', 'to_deploy')
+              notify('Coche les clips à envoyer, puis « Déployer sur YouTube » en bas.', 'info')
+            }}
+            title="Choisir des clips prêts et les envoyer sur YouTube"
+          >
+            <YouTubeIcon size={15} /> YouTube
+          </button>
+        )}
         <SelectToggle selection={selection} />
         {total > 0 && (
           <button
@@ -194,10 +273,7 @@ export default function Clips() {
       </PageHeader>
 
       <div className="mb-5 flex flex-wrap items-center gap-2">
-        <div className="segmented" role="group" aria-label="Affichage">
-            <button aria-pressed={!showAll} onClick={() => goFolder(folderId)}>Par dossier</button>
-            <button aria-pressed={showAll} onClick={() => setParams({ view: 'all', state })}>Tout</button>
-          </div>
+        {viewSwitch}
           <div className="segmented" role="group" aria-label="État des clips">
             {STATES.map((s) => (
               <button key={s.value} aria-pressed={state === s.value} onClick={() => setFilter('state', s.value)}>
@@ -209,8 +285,19 @@ export default function Clips() {
 
       {clipsQuery.isError && <ErrorState error={clipsQuery.error} onRetry={clipsQuery.refetch} />}
 
-      {children.length > 0 && (
+      {(children.length > 0 || (!flat && !folderId && renderedMontages > 0)) && (
         <div className="mb-6 grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
+          {!flat && !folderId && renderedMontages > 0 && (
+            <button type="button" className="card flex items-center gap-3 p-3 text-left transition hover:border-zinc-300" onClick={() => setParams({ view: 'montages' })}>
+              <Scissors size={20} className="shrink-0 text-violet-500" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium text-zinc-900">Montages</div>
+                <div className="text-[11px] text-zinc-500">
+                  {renderedMontages} rendu{renderedMontages > 1 ? 's' : ''}
+                </div>
+              </div>
+            </button>
+          )}
           {children.map((folder) => (
             <button key={folder.id} type="button" className="card flex items-center gap-3 p-3 text-left transition hover:border-zinc-300" onClick={() => goFolder(folder.id)}>
               <FolderIcon size={20} className="shrink-0 text-amber-500" fill="currentColor" fillOpacity={0.2} />
@@ -258,6 +345,16 @@ export default function Clips() {
             </div>
           ))}
         </div>
+      )}
+
+      {youtubeIds && (
+        <YouTubeDeployModal
+          ids={youtubeIds}
+          onClose={() => {
+            setYoutubeIds(null)
+            invalidate()
+          }}
+        />
       )}
 
       <SelectionBar selection={selection} pageIds={clips.map((c) => c.id)}>

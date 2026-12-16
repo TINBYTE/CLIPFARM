@@ -1,9 +1,10 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
 import { CheckSquare, Download, Loader2, Paintbrush, Rocket, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
 import { clipBulkAction, clipsZipUrl } from '../api/clips'
 import { cn } from '../lib/utils'
+import { useOpenLot } from '../lib/useOpenLot'
+import YouTubeDeployModal, { YouTubeIcon } from './YouTubeDeployModal'
 
 /** Sélection multiple d'une page (ids gardés en changeant de page). */
 export function useSelection() {
@@ -98,9 +99,12 @@ export function SelectionBar({ selection, pageIds = [], helpers, children }) {
 
 /** Actions groupées sur des clips (page Clips, page d'une vidéo). */
 export function ClipBulkActions({ selection, notify, onDone }) {
-  const navigate = useNavigate()
-  const location = useLocation()
+  const openLot = useOpenLot()
   const ids = selection.ids
+  const edit = useMutation({
+    mutationFn: () => openLot(ids),
+    onError: (error) => notify(error.response?.data?.error || 'Impossible d’ouvrir l’éditeur en lot.', 'error'),
+  })
   const run = useMutation({
     mutationFn: ({ action }) => clipBulkAction(action, ids),
     onSuccess: (data, { action }) => {
@@ -117,16 +121,35 @@ export function ClipBulkActions({ selection, notify, onDone }) {
     },
     onError: (error) => notify(error.response?.data?.error || 'Action impossible.', 'error'),
   })
+  const [youtubeOpen, setYoutubeOpen] = useState(false)
   const busy = (action) => run.isPending && run.variables?.action === action
   const none = !ids.length || run.isPending
   return (
     <>
       <BulkButton
-        icon={Paintbrush}
+        icon={YouTubeIcon}
         primary
         disabled={none}
+        title="Envoyer les clips sélectionnés sur YouTube (Shorts), champs remplis et horaires espacés"
+        onClick={() => setYoutubeOpen(true)}
+      >
+        Déployer sur YouTube{ids.length ? ` (${ids.length})` : ''}
+      </BulkButton>
+      {youtubeOpen && (
+        <YouTubeDeployModal
+          ids={ids}
+          onClose={() => {
+            setYoutubeOpen(false)
+            onDone?.('youtube')
+          }}
+        />
+      )}
+      <BulkButton
+        icon={Paintbrush}
+        disabled={none}
+        busy={edit.isPending}
         title="Modifier ces clips à la fois dans l'éditeur en lot"
-        onClick={() => navigate(`/editor?clips=${ids.join(',')}&back=${encodeURIComponent(location.pathname + location.search)}`)}
+        onClick={() => edit.mutate()}
       >
         Éditer{ids.length ? ` (${ids.length})` : ''}
       </BulkButton>
