@@ -56,6 +56,9 @@ VERTICAL_EDITOR_AVAILABLE = False
 render_vertical_clip = None
 probe_media = None
 output_dimensions = None
+render_text_image = None
+has_emoji = lambda text: False  # noqa: E731 — remplacés par MODULE3 s'il est présent
+strip_emoji = lambda text: text  # noqa: E731
 if MODULE3_DIR.exists():
     try:
         import importlib.util
@@ -87,6 +90,9 @@ if MODULE3_DIR.exists():
         render_vertical_clip = module3_ve.render_vertical_clip
         probe_media = module3_ve.probe_media
         output_dimensions = module3_ve.output_dimensions
+        render_text_image = module3_ve.render_text_image
+        has_emoji = module3_ve.has_emoji
+        strip_emoji = module3_ve.strip_emoji
         VERTICAL_EDITOR_AVAILABLE = True
         logger.info('MODULE3 vertical_editor loaded from %s', MODULE3_DIR)
     except Exception as exc:
@@ -234,6 +240,13 @@ CUT_PRESET = os.environ.get('CLIPFARM_CUT_PRESET', 'ultrafast')
 CUT_CRF = os.environ.get('CLIPFARM_CUT_CRF', '18')
 
 
+def media_has_audio(path) -> bool:
+    """False seulement si l'analyse a réussi sans trouver de son (jamais de musique laissée par erreur)."""
+    from .montage import probe
+    info = probe(Path(path))
+    return bool(info.get('has_audio')) or 'duration' not in info
+
+
 def find_media_file(directory):
     """Premier fichier vidéo d'un dossier de téléchargement, ou None."""
     if not directory:
@@ -349,6 +362,8 @@ def download_video_task(self, video_pk):
         video.status = 'downloaded'
         video.updated_at = timezone.now()
         video.save()
+        from . import download_history
+        download_history.record_video(video)
 
         logger.info('[Pipeline] Step 1/5 — Download finished for video %s (%s)', video_pk, video_id)
         return {'status': 'downloaded', 'video_id': video_id}
@@ -473,6 +488,9 @@ def download_video_or_playlist_task(self, video_pk, is_playlist=False):
                 'title': entry_info.get('title', ''),
                 'path': str(dest_dir),
             })
+            # Historique global : ce lien a été téléchargé (survit à la suppression de la vidéo).
+            from . import download_history
+            download_history.record(source_entry_url, title=entry_info.get('title', ''), platform=(entry_info.get('extractor_key') or '').lower())
 
             # Update progress
             progress = int((idx + 1) / len(entries) * 100) if entries else 0
@@ -493,6 +511,9 @@ def download_video_or_playlist_task(self, video_pk, is_playlist=False):
         video.celery_task_id = ''
         video.updated_at = timezone.now()
         video.save()
+        if video.is_playlist:
+            from . import download_history
+            download_history.record_video(video)
 
         return {
             'status': 'downloaded',
@@ -1029,7 +1050,10 @@ def _build_clip_ass_captions(clip, edit_settings: dict, output_size=(1080, 1920)
 
     clip_lines = []
     for text, local_start, local_end in clip_caption_cues(clip, speed):
-        text = text.replace('{', '(').replace('}', ')')
+        # libass dessine les emojis en contour noir et blanc : on les retire des sous-titres.
+        text = strip_emoji(text).replace('{', '(').replace('}', ')')
+        if not text:
+            continue
         clip_lines.append(
             'Dialogue: 0,'
             f'{_format_ass_timestamp(local_start)},'
@@ -1045,6 +1069,7 @@ def _build_clip_ass_captions(clip, edit_settings: dict, output_size=(1080, 1920)
             or clip.ai_title
             or ''
         ).strip()
+        fallback_text = strip_emoji(fallback_text).replace('{', '(').replace('}', ')')
         if fallback_text:
             clip_length = max(1.0, end_offset - start_offset)
             clip_lines.append(
@@ -1410,11 +1435,17 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
 
         if VERTICAL_EDITOR_AVAILABLE and render_vertical_clip is not None:
             tmp_path = out_path.with_name(f'{out_path.stem}.partial.mp4')
+            clip_start = float(clip_meta['start_offset']) if origin else None
+            clip_duration = float(clip_meta['cut_duration']) if origin else None
+            if (edit_settings or {}).get('remove_music') and media_has_audio(origin or src):
+                from .vocal_isolation import isolate_vocals
+                voice = isolate_vocals(origin or src, clip_start, clip_duration, runner=runner)
+                edit_settings = {**edit_settings, 'voice_track': str(voice)}
             render_vertical_clip(
                 input_video=origin or src,
                 output_video=tmp_path,
-                start=float(clip_meta['start_offset']) if origin else None,
-                duration=float(clip_meta['cut_duration']) if origin else None,
+                start=clip_start,
+                duration=clip_duration,
                 ffmpeg_binary=resolve_ffmpeg_binary(),
                 background_mode=mode,
                 speed=float(speed),
@@ -1426,6 +1457,8 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
             # Écriture atomique : jamais de fichier final à moitié écrit, et on
             # peut re-rendre un clip dont la source est son propre rendu.
             os.replace(tmp_path, out_path)
+        elif (edit_settings or {}).get('remove_music'):
+            raise RuntimeError('Suppression de la musique indisponible : moteur de rendu (MODULE3) absent.')
         else:
             # Fallback built-in ffmpeg command (same logic as MODULE3)
             TARGET_WIDTH = 1080
@@ -1577,6 +1610,7 @@ def generate_metadata_task(self, clip_pk):
         clip.metadata = clip.metadata or {}
         clip.metadata['ai_fallback'] = 'local'
         clip.save()
+        _rename_render(clip)
         return {'status': 'metadata_generated', 'mode': 'fallback'}
 
     try:
@@ -1605,6 +1639,7 @@ def generate_metadata_task(self, clip_pk):
         clip.ai_description = data.get('description', '')
         clip.ai_hashtags = data.get('hashtags', [])
         clip.save()
+        _rename_render(clip)
         return {'status': 'metadata_generated'}
 
     except Exception as e:
@@ -1617,7 +1652,17 @@ def generate_metadata_task(self, clip_pk):
         clip.metadata['ai_exception'] = str(e)
         clip.metadata['ai_fallback'] = 'exception'
         clip.save()
+        _rename_render(clip)
         return {'status': 'metadata_generated', 'mode': 'fallback'}
+
+
+def _rename_render(clip):
+    """Le rendu porte le titre du clip : nouveau titre, nouveau nom de fichier."""
+    from .rendered_paths import relocate_rendered
+    try:
+        relocate_rendered([clip])
+    except OSError:
+        logger.warning('Rendu du clip %s non renommé (fichier ouvert ?)', clip.pk)
 
 
 @shared_task(bind=True)
@@ -1713,3 +1758,7 @@ def full_pipeline_task(self, video_pk, options=None):
 
     res = ch.apply_async()
     return {'status': 'started', 'task_id': res.id}
+
+
+# Tâche d'envoi YouTube : définie dans youtube_publish.py, importée ici pour que Celery la découvre.
+from .youtube_publish import youtube_upload_batch_task  # noqa: E402,F401

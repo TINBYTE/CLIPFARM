@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 from pathlib import Path
 from django.db import models
@@ -45,6 +46,10 @@ class SocialSource(models.Model):
     folder = models.ForeignKey('Folder', related_name='sources', on_delete=models.SET_NULL, null=True, blank=True)
     status = models.CharField(max_length=16, default='idle')  # idle | syncing | error
     message = models.CharField(max_length=500, blank=True)
+    # « Seulement les N dernières vidéos » (vide = toutes). La 1re synchronisation en déduit
+    # « since » : seules les vidéos publiées depuis cette date sont téléchargées.
+    max_videos = models.PositiveIntegerField(null=True, blank=True)
+    since = models.DateTimeField(null=True, blank=True)
     last_synced_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -178,6 +183,25 @@ class Clip(models.Model):
         return f"Clip {self.pk} for video {self.video_id if hasattr(self, 'video_id') else self.video.pk}"
 
 
+class ClipLot(models.Model):
+    """Sélection de clips ouverte dans l'éditeur en lot : lien court /editor/<key>."""
+    MAX_CLIPS = 500
+
+    key = models.CharField(max_length=16, primary_key=True)
+    name = models.CharField(max_length=255, blank=True)
+    clip_ids = models.JSONField(default=list)
+    back = models.CharField(max_length=512, blank=True)  # page où revenir en quittant l'éditeur
+    created_at = models.DateTimeField(default=timezone.now)
+
+    @staticmethod
+    def key_for(ids):
+        """Même sélection = même lien (pas de doublon en rouvrant les mêmes clips)."""
+        return hashlib.sha256(','.join(map(str, ids)).encode()).hexdigest()[:10]
+
+    def __str__(self):
+        return f'{self.name or "Lot"} ({len(self.clip_ids)} clips)'
+
+
 class ClipEdit(models.Model):
     """Store editing settings (captions, title, logo, music, speed, mirror) for clips."""
     id = models.BigAutoField(primary_key=True)
@@ -300,3 +324,85 @@ class TranscriptionJob(models.Model):
 
     def __str__(self):
         return self.title or self.original_name or f'Transcription {self.pk}'
+
+class DownloadRecord(models.Model):
+    """Historique global : un lien déjà téléchargé, même si la vidéo ou ses fichiers ont été supprimés."""
+    key = models.CharField(max_length=512, unique=True)  # clé normalisée (download_history.download_key)
+    url = models.URLField(max_length=1024)
+    title = models.CharField(max_length=1024, blank=True)
+    platform = models.CharField(max_length=50, blank=True)
+    download_count = models.PositiveIntegerField(default=1)
+    first_downloaded_at = models.DateTimeField(default=timezone.now)
+    last_downloaded_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-last_downloaded_at']
+
+    def __str__(self):
+        return self.title or self.url
+
+
+class Montage(models.Model):
+    """Projet de la page « Montage » : suite de médias (vidéos, clips, stories, imports) rendue en une vidéo.
+
+    timeline : [{id, path (relatif à MEDIA_ROOT), kind: video|image, in, out, speed, …}] (voir montage.py)
+    settings : réglages du projet (extras de l'éditeur de clips, titre, vitesse, miroir…)
+    """
+    name = models.CharField(max_length=200, default='Montage')
+    timeline = models.JSONField(default=list, blank=True)
+    settings = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=16, default='draft')  # draft | queued | rendering | done | error
+    message = models.CharField(max_length=500, blank=True)
+    progress = models.PositiveSmallIntegerField(default=0)
+    output_path = models.CharField(max_length=1024, blank=True)
+    duration = models.FloatField(null=True, blank=True)
+    rendered_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return self.name
+
+
+class YouTubeUpload(models.Model):
+    """Envoi d'un clip sur YouTube (page Clips > Déployer sur YouTube).
+
+    Un clic sur « Déployer » crée un lot (``batch``) : les clips partent dans
+    l'ordre de ``position``. ``planned_at`` est l'heure de publication prévue
+    (départ + n × intervalle) ; ``publish_at`` n'est rempli que si YouTube doit
+    publier lui-même la vidéo à cette heure (mode « programmé »).
+    """
+
+    STATUSES = ('queued', 'uploading', 'done', 'error', 'cancelled')
+
+    id = models.BigAutoField(primary_key=True)
+    clip = models.ForeignKey(Clip, related_name='youtube_uploads', on_delete=models.CASCADE)
+    batch = models.CharField(max_length=16, db_index=True)
+    position = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=16, default='queued')
+    progress = models.PositiveSmallIntegerField(default=0)
+    message = models.CharField(max_length=500, blank=True)
+    title = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+    tags = models.JSONField(default=list, blank=True)
+    category_id = models.CharField(max_length=4, default='22')
+    privacy = models.CharField(max_length=10, default='private')  # private | unlisted | public
+    made_for_kids = models.BooleanField(default=False)
+    planned_at = models.DateTimeField(null=True, blank=True)
+    publish_at = models.DateTimeField(null=True, blank=True)
+    youtube_id = models.CharField(max_length=32, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ('batch', 'position')
+
+    @property
+    def youtube_url(self):
+        return f'https://youtube.com/shorts/{self.youtube_id}' if self.youtube_id else ''
+
+    def __str__(self):
+        return f'YouTube {self.status} — clip {self.clip_id}'

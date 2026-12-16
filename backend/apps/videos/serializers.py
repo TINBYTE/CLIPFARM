@@ -155,10 +155,19 @@ class ClipSerializer(serializers.ModelSerializer):
     video_title = serializers.SerializerMethodField()
     moment = serializers.SerializerMethodField()
     segments = serializers.SerializerMethodField()
+    youtube = serializers.SerializerMethodField()
 
     class Meta:
         model = Clip
-        fields = ('id', 'video', 'video_title', 'moment', 'status', 'file_path', 'file_name', 'is_deployed', 'deployed_at', 'ai_title', 'ai_description', 'ai_hashtags', 'video_url', 'segments', 'metadata', 'rendered_at', 'is_rendered', 'created_at')
+        fields = ('id', 'video', 'video_title', 'moment', 'status', 'file_path', 'file_name', 'is_deployed', 'deployed_at', 'ai_title', 'ai_description', 'ai_hashtags', 'video_url', 'segments', 'metadata', 'rendered_at', 'is_rendered', 'youtube', 'created_at')
+
+    def get_youtube(self, obj):
+        """Dernier envoi YouTube du clip (statut, lien), ou None."""
+        uploads = list(obj.youtube_uploads.all())  # préchargé par la liste des clips
+        if not uploads:
+            return None
+        last = max(uploads, key=lambda u: u.created_at)
+        return {'status': last.status, 'progress': last.progress, 'message': last.message, 'url': last.youtube_url, 'planned_at': last.planned_at, 'publish_at': last.publish_at}
 
     def get_video_title(self, obj):
         return obj.video.title if obj.video_id else ''
@@ -271,7 +280,16 @@ class ClipUpdateSerializer(serializers.ModelSerializer):
             from django.utils import timezone
             deployed = validated_data.pop('is_deployed')
             instance.deployed_at = (instance.deployed_at or timezone.now()) if deployed else None
-        return super().update(instance, validated_data)
+        title_changed = 'ai_title' in validated_data and validated_data['ai_title'] != instance.ai_title
+        instance = super().update(instance, validated_data)
+        if title_changed:
+            # Le fichier rendu porte le titre du clip : on le renomme.
+            from .rendered_paths import relocate_rendered
+            try:
+                relocate_rendered([instance])
+            except OSError:
+                pass  # fichier ouvert ailleurs (lecteur) : renommé au prochain rendu
+        return instance
 
 
 class PipelineTriggerSerializer(serializers.Serializer):

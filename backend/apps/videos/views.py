@@ -14,7 +14,7 @@ import threading
 import time
 import shutil
 
-from .models import Video, Moment, Clip, ClipEdit, Folder, SocialSource
+from .models import Video, Moment, Clip, ClipEdit, ClipLot, Folder, SocialSource, Montage
 from .serializers import (
     VideoSerializer,
     MomentSerializer,
@@ -60,6 +60,35 @@ def _youtube_id(url):
     return match.group(1) if match else None
 
 
+def _already_downloaded_payload(url, playlist=False):
+    """Infos à montrer si ce lien a déjà été téléchargé (historique ou vidéo encore dans l'app), sinon None."""
+    from . import download_history
+    key = download_history.download_key(url, playlist)
+    if not key:
+        return None
+    rec = download_history.find(url, playlist)
+    # Vidéo encore présente dans l'app (téléchargée ou en cours) avec le même contenu.
+    prefix, _, ident = key.partition(':')
+    if prefix in download_history.PLATFORM_PREFIXES:
+        candidates = Video.objects.filter(source_url__contains=ident)
+    else:
+        candidates = Video.objects.filter(source_url__icontains=key.split('?')[0])
+    existing = next((v for v in candidates.order_by('-created_at')[:50]
+                     if download_history.download_key(v.source_url, v.is_playlist) == key), None)
+    if rec is None and existing is None:
+        return None
+    return {
+        'already_downloaded': True,
+        'key': key,
+        'title': (rec.title if rec else '') or (existing.title if existing else ''),
+        'url': rec.url if rec else existing.source_url,
+        'download_count': rec.download_count if rec else 1,
+        'first_downloaded_at': rec.first_downloaded_at if rec else existing.created_at,
+        'last_downloaded_at': rec.last_downloaded_at if rec else existing.created_at,
+        'video': {'id': str(existing.pk), 'title': existing.title, 'status': existing.status} if existing else None,
+    }
+
+
 @method_decorator(csrf_exempt, name='dispatch')
 class VideoListCreateView(generics.ListCreateAPIView):
     """Liste des vidéos. Filtres : ?folder=<id> (dossier), ?folder=root (hors dossier), ?q= (titre/URL, tous dossiers)."""
@@ -81,6 +110,12 @@ class VideoListCreateView(generics.ListCreateAPIView):
         return qs
 
     def create(self, request, *args, **kwargs):
+        # Historique global : lien déjà téléchargé (même si la vidéo ou ses fichiers
+        # ont été supprimés) -> 409, l'interface demande confirmation puis renvoie force=true.
+        if str(request.data.get('force', '')).lower() not in ('1', 'true', 'yes'):
+            conflict = _already_downloaded_payload(request.data.get('source_url', ''), bool(request.data.get('is_playlist')))
+            if conflict:
+                return Response(conflict, status=status.HTTP_409_CONFLICT)
         # A2-26 : une même vidéo YouTube partage ses dossiers sur le disque. Une
         # seconde fiche, puis sa suppression, effaçait les fichiers de la première :
         # on renvoie donc la fiche existante au lieu d'en créer une autre.
@@ -797,7 +832,7 @@ class ClipListView(generics.ListAPIView):
 
     def get_queryset(self):
         from django.db.models import Q
-        qs = Clip.objects.select_related('video', 'moment').order_by('-created_at')
+        qs = Clip.objects.select_related('video', 'moment').prefetch_related('youtube_uploads').order_by('-created_at')
         ids = self._ids()
         if ids is not None:
             return qs.filter(pk__in=ids)
@@ -831,6 +866,45 @@ class ClipListView(generics.ListAPIView):
         if self._ids() is not None:
             response.data = {'count': len(response.data), 'results': response.data}
         return response
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class ClipLotCreateView(APIView):
+    """POST {ids: [...], name?, back?} : enregistre une sélection de clips -> {id} (lien court /editor/<id>)."""
+
+    def post(self, request):
+        wanted = [int(x) for x in _ids_from(request) if str(x).isdigit()]
+        wanted = list(dict.fromkeys(wanted))[:ClipLot.MAX_CLIPS]
+        existing = set(Clip.objects.filter(pk__in=wanted).values_list('pk', flat=True))
+        ids = [pk for pk in wanted if pk in existing]
+        if not ids:
+            return Response({'error': 'Aucun clip à éditer.'}, status=status.HTTP_400_BAD_REQUEST)
+        back = str(request.data.get('back') or '')
+        if not back.startswith('/') or back.startswith('//') or len(back) > 512:
+            back = ''  # uniquement une page de l'application
+        # Nom et page de retour absents (ancien lien) : on garde ceux déjà enregistrés.
+        details = {'name': str(request.data.get('name') or '')[:255], 'back': back}
+        lot, _ = ClipLot.objects.update_or_create(
+            key=ClipLot.key_for(ids),
+            defaults={'clip_ids': ids, **{k: v for k, v in details.items() if v}},
+        )
+        return Response({'id': lot.key, 'count': len(ids)}, status=status.HTTP_201_CREATED)
+
+
+class ClipLotDetailView(APIView):
+    """GET : les clips du lot, dans l'ordre de la sélection (les clips supprimés depuis sont ignorés)."""
+
+    def get(self, request, key):
+        lot = get_object_or_404(ClipLot, pk=key)
+        found = {c.pk: c for c in Clip.objects.filter(pk__in=lot.clip_ids).select_related('video', 'moment')}
+        clips = [found[pk] for pk in lot.clip_ids if pk in found]
+        return Response({
+            'id': lot.key,
+            'name': lot.name,
+            'back': lot.back,
+            'count': len(clips),
+            'results': ClipSerializer(clips, many=True, context={'request': request}).data,
+        })
 
 
 class ClipDetailView(generics.RetrieveUpdateAPIView):
@@ -1515,32 +1589,40 @@ def _source_payload(source):
         'folder_path': source.folder.path if source.folder_id else '',
         'status': source.status,
         'message': source.message,
+        'max_videos': source.max_videos,
+        'since': source.since,
         'last_synced_at': source.last_synced_at,
         'videos_count': source.videos_count(),
         'created_at': source.created_at,
     }
 
 
-def _start_sync(source, limit=None):
-    from .instagram_sync import sync_source
+def _start_sync(source, limit=None, redownload=False):
+    from .instagram_sync import begin_sync, end_sync, queue_sync, sync_source
 
     def run():
+        if not begin_sync(source.pk):
+            return  # arrêtée avant d'avoir commencé
         try:
-            sync_source(source.pk, limit=limit)
+            sync_source(source.pk, limit=limit, redownload=redownload)
         except Exception as exc:  # jamais de statut « syncing » bloqué
             logger.exception('Synchronisation Instagram %s échouée', source.username)
             SocialSource.objects.filter(pk=source.pk).update(status='error', message=str(exc)[:500])
+        finally:
+            end_sync(source.pk)
 
+    queue_sync(source.pk)
     SocialSource.objects.filter(pk=source.pk).update(status='syncing', message='Démarrage…')
     threading.Thread(target=run, daemon=True).start()
 
 
 @method_decorator(csrf_exempt, name='dispatch')
 class SourceBulkView(APIView):
-    """POST {action: sync|delete, ids: [...]} sur plusieurs comptes.
+    """POST {action: sync|stop|delete, ids: [...]} sur un ou plusieurs comptes.
 
     sync : les comptes passent l'un après l'autre (un seul téléchargement Instagram à la fois,
     pour limiter le risque de blocage du compte connecté).
+    stop : arrête les comptes en cours ou en attente ; les vidéos déjà reçues sont gardées.
     """
 
     def post(self, request):
@@ -1555,19 +1637,31 @@ class SourceBulkView(APIView):
                 (Path(settings.MEDIA_ROOT) / 'sources' / f'instagram-{source.pk}.sqlite3').unlink(missing_ok=True)
                 source.delete()
             return Response({'done': len(idle), 'skipped': len(sources) - len(idle)})
+        if action == 'stop':
+            from .instagram_sync import stop_sync
+            syncing = [src for src in sources if src.status == 'syncing']
+            for source in syncing:
+                stop_sync(source.pk)
+            return Response({'done': len(syncing), 'skipped': len(sources) - len(syncing)})
         if action == 'sync':
-            from .instagram_sync import sync_source
+            from .instagram_sync import begin_sync, end_sync, queue_sync, sync_source
             pks = [src.pk for src in idle]
+            for pk in pks:
+                queue_sync(pk)
             SocialSource.objects.filter(pk__in=pks).update(status='syncing', message='En file d’attente…')
 
             def run_queue(items=tuple(pks)):
                 for pk in items:
+                    if not begin_sync(pk):
+                        continue  # arrêté pendant l'attente
                     try:
                         SocialSource.objects.filter(pk=pk).update(message='Démarrage…')
                         sync_source(pk)
                     except Exception as exc:
                         logger.exception('Synchronisation Instagram %s échouée', pk)
                         SocialSource.objects.filter(pk=pk).update(status='error', message=str(exc)[:500])
+                    finally:
+                        end_sync(pk)
 
             threading.Thread(target=run_queue, daemon=True).start()
             return Response({'done': len(pks), 'skipped': len(sources) - len(pks)}, status=status.HTTP_202_ACCEPTED)
@@ -1587,15 +1681,19 @@ def _resolve_source_folder(data, username):
 
 @method_decorator(csrf_exempt, name='dispatch')
 class SourceListCreateView(APIView):
-    """GET : comptes suivis. POST {"url", "folder"?, "sync"?} : ajoute un profil (et lance la synchro)."""
+    """GET : comptes suivis. POST {"url", "folder"?, "max_videos"?, "sync"?} : ajoute un profil (et lance la synchro).
+
+    max_videos : seulement les N dernières vidéos (vide = toutes).
+    """
 
     def get(self, request):
         return Response([_source_payload(s) for s in SocialSource.objects.select_related('folder')])
 
     def post(self, request):
-        from .instagram_sync import parse_instagram_profile
+        from .instagram_sync import parse_instagram_profile, parse_max_videos
         try:
             username = parse_instagram_profile(request.data.get('url', ''))
+            max_videos = parse_max_videos(request.data.get('max_videos'))
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         existing = SocialSource.objects.filter(platform='instagram', username=username).first()
@@ -1605,6 +1703,7 @@ class SourceListCreateView(APIView):
             platform='instagram',
             url=f'https://www.instagram.com/{username}/',
             username=username,
+            max_videos=max_videos,
             folder=_resolve_source_folder(request.data, username),
         )
         if request.data.get('sync', True):
@@ -1615,10 +1714,10 @@ class SourceListCreateView(APIView):
 
 @method_decorator(csrf_exempt, name='dispatch')
 class SourceDetailView(APIView):
-    """PATCH {"url"?, "folder"?} : changer le lien du compte ou son dossier. DELETE : retire le compte (vidéos conservées)."""
+    """PATCH {"url"?, "folder"?, "max_videos"?} : changer le lien, le dossier ou le nombre de vidéos. DELETE : retire le compte (vidéos conservées)."""
 
     def patch(self, request, pk):
-        from .instagram_sync import parse_instagram_profile
+        from .instagram_sync import parse_instagram_profile, parse_max_videos
         source = get_object_or_404(SocialSource, pk=pk)
         if source.status == 'syncing':
             return Response({'error': 'Synchronisation en cours : réessaie quand elle sera terminée.'}, status=status.HTTP_409_CONFLICT)
@@ -1633,10 +1732,19 @@ class SourceDetailView(APIView):
                 source.username = username
                 source.url = f'https://www.instagram.com/{username}/'
                 source.last_synced_at = None
+                source.since = None
                 source.message = ''
                 # Nouvelle archive : le nouveau compte repart de zéro.
                 archive = Path(settings.MEDIA_ROOT) / 'sources' / f'instagram-{source.pk}.sqlite3'
                 archive.unlink(missing_ok=True)
+        if 'max_videos' in request.data:
+            try:
+                max_videos = parse_max_videos(request.data.get('max_videos'))
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            if max_videos != source.max_videos:
+                source.max_videos = max_videos
+                source.since = None  # date de départ recalculée à la prochaine synchronisation
         if 'folder' in request.data:
             folder_id = request.data.get('folder')
             source.folder = get_object_or_404(Folder, pk=folder_id) if folder_id else None
@@ -1652,14 +1760,17 @@ class SourceDetailView(APIView):
 
 @method_decorator(csrf_exempt, name='dispatch')
 class SourceSyncView(APIView):
-    """POST : télécharge les nouvelles vidéos du compte ({"limit": n} pour un essai)."""
+    """POST : télécharge les nouvelles vidéos du compte ({"limit": n} pour un essai).
+
+    {"redownload": true} : reprend aussi les vidéos supprimées depuis leur téléchargement.
+    """
 
     def post(self, request, pk):
         source = get_object_or_404(SocialSource, pk=pk)
         if source.status == 'syncing':
             return Response({'error': 'Synchronisation déjà en cours.'}, status=status.HTTP_409_CONFLICT)
         limit = request.data.get('limit')
-        _start_sync(source, limit=int(limit) if limit else None)
+        _start_sync(source, limit=int(limit) if limit else None, redownload=bool(request.data.get('redownload')))
         source.refresh_from_db()
         return Response(_source_payload(source), status=status.HTTP_202_ACCEPTED)
 
@@ -1684,6 +1795,32 @@ class InstagramCookiesView(APIView):
         return Response({**cookies_status(), 'kept': kept})
 
 
+@method_decorator(csrf_exempt, name='dispatch')
+class InstagramStoriesView(APIView):
+    """GET : téléchargements de stories récents. POST {"url"?, "ids"?} : télécharge les stories
+    d'un lien (instagram.com/stories/<compte>/) et/ou des comptes suivis choisis, dans
+    media/stories/<date du jour>/<compte>/."""
+
+    def get(self, request):
+        from .instagram_stories import list_jobs
+        return Response(list_jobs())
+
+    def post(self, request):
+        from .instagram_stories import parse_stories_username, start_stories
+        usernames = []
+        if request.data.get('url'):
+            try:
+                usernames.append(parse_stories_username(request.data['url']))
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        ids = [int(x) for x in (request.data.get('ids') or []) if str(x).isdigit()]
+        usernames += list(SocialSource.objects.filter(pk__in=ids).order_by('username').values_list('username', flat=True))
+        if not usernames:
+            return Response({'error': 'Aucun compte indiqué.'}, status=status.HTTP_400_BAD_REQUEST)
+        jobs = start_stories(usernames)
+        return Response({'jobs': jobs, 'skipped': len(set(usernames)) - len(jobs)}, status=status.HTTP_202_ACCEPTED)
+
+
 # --------------------------------------------------------------------------- éditeur : médias, découpe, vidéo entière
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -1704,6 +1841,26 @@ class ClipAssetsView(APIView):
             return Response(save_asset(request.data.get('kind') or 'music', upload), status=status.HTTP_201_CREATED)
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class ClipVocalsView(APIView):
+    """« Voix seule » d'un clip pour l'aperçu. GET : état. POST : lance la séparation voix / musique."""
+
+    def _respond(self, pk, action):
+        from .vocal_isolation import clip_window
+        window = clip_window(get_object_or_404(Clip.objects.select_related('video'), pk=pk))
+        if window is None:
+            return Response({'status': 'unavailable'})
+        return Response(action(window))
+
+    def get(self, request, pk):
+        from .vocal_isolation import preview_state
+        return self._respond(pk, preview_state)
+
+    def post(self, request, pk):
+        from .vocal_isolation import start_preview
+        return self._respond(pk, start_preview)
 
 
 def _source_duration(clip):
@@ -1844,3 +2001,138 @@ def make_whole_clip(video):
         },
     )
     return clip, True
+
+
+# --------------------------------------------------------------------------- page Montage
+
+def _montage_payload(montage, full=True):
+    output = Path(montage.output_path) if montage.output_path else None
+    output_url = None
+    if output and output.exists():
+        try:
+            output_url = f"{settings.MEDIA_URL}{output.relative_to(settings.MEDIA_ROOT).as_posix()}?v={int(output.stat().st_mtime)}"
+        except ValueError:
+            output_url = None
+    timeline = montage.timeline or []
+    data = {
+        'id': montage.pk,
+        'name': montage.name,
+        'status': montage.status,
+        'message': montage.message,
+        'progress': montage.progress,
+        'output_url': output_url,
+        'duration': montage.duration,
+        'rendered_at': montage.rendered_at,
+        'created_at': montage.created_at,
+        'updated_at': montage.updated_at,
+        'items_count': len(timeline),
+        'first_item': timeline[0] if timeline else None,
+    }
+    if full:
+        data.update(timeline=timeline, settings=montage.settings or {})
+    return data
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class MontageLibraryView(APIView):
+    """GET ?kind=videos|clips|stories|uploads : médias utilisables dans un montage."""
+
+    def get(self, request):
+        from .montage import library
+        kind = request.query_params.get('kind') or 'videos'
+        if kind not in ('videos', 'clips', 'stories', 'uploads'):
+            return Response({'error': 'Bibliothèque inconnue.'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(library(kind))
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class MontageListView(APIView):
+    """GET : projets de montage. POST {name?, timeline?, settings?} : nouveau projet (ou copie)."""
+
+    def get(self, request):
+        return Response([_montage_payload(m, full=False) for m in Montage.objects.all()[:300]])
+
+    def post(self, request):
+        from .montage import clean_timeline
+        try:
+            timeline = clean_timeline(request.data.get('timeline') or [])
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        montage = Montage.objects.create(
+            name=str(request.data.get('name') or 'Nouveau montage')[:200],
+            timeline=timeline,
+            settings=request.data.get('settings') if isinstance(request.data.get('settings'), dict) else {},
+        )
+        return Response(_montage_payload(montage), status=status.HTTP_201_CREATED)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class MontageDetailView(APIView):
+    """GET / PATCH {name?, timeline?, settings?} / DELETE (projet et fichier rendu)."""
+
+    def get(self, request, pk):
+        return Response(_montage_payload(get_object_or_404(Montage, pk=pk)))
+
+    def patch(self, request, pk):
+        from .montage import clean_timeline
+        montage = get_object_or_404(Montage, pk=pk)
+        fields = []
+        if 'name' in request.data:
+            montage.name = str(request.data.get('name') or 'Montage').strip()[:200] or 'Montage'
+            fields.append('name')
+        if 'timeline' in request.data:
+            try:
+                montage.timeline = clean_timeline(request.data.get('timeline'))
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            fields.append('timeline')
+        if 'settings' in request.data and isinstance(request.data.get('settings'), dict):
+            montage.settings = request.data['settings']
+            fields.append('settings')
+        if fields:
+            montage.save(update_fields=[*fields, 'updated_at'])
+        return Response(_montage_payload(montage))
+
+    def delete(self, request, pk):
+        from .montage import cancel, montages_root
+        montage = get_object_or_404(Montage, pk=pk)
+        cancel(montage.pk)
+        shutil.rmtree(montages_root() / str(montage.pk), ignore_errors=True)
+        montage.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class MontageRenderView(APIView):
+    """POST : lance le rendu (file d'attente). DELETE : arrête le rendu."""
+
+    def post(self, request, pk):
+        from .montage import enqueue
+        montage = get_object_or_404(Montage, pk=pk)
+        if montage.status in ('queued', 'rendering'):
+            return Response({'error': 'Rendu déjà en cours.'}, status=status.HTTP_409_CONFLICT)
+        if not montage.timeline:
+            return Response({'error': 'Ajoute au moins un média à la timeline.'}, status=status.HTTP_400_BAD_REQUEST)
+        enqueue(montage.pk)
+        montage.refresh_from_db()
+        return Response(_montage_payload(montage, full=False), status=status.HTTP_202_ACCEPTED)
+
+    def delete(self, request, pk):
+        from .montage import cancel
+        montage = get_object_or_404(Montage, pk=pk)
+        cancel(montage.pk)
+        montage.refresh_from_db()
+        return Response(_montage_payload(montage, full=False))
+
+
+class MontageDownloadView(APIView):
+    """GET : fichier rendu, nommé d'après le projet."""
+
+    def get(self, request, pk):
+        montage = get_object_or_404(Montage, pk=pk)
+        path = Path(montage.output_path) if montage.output_path else None
+        if not path or not path.exists():
+            raise Http404('Montage pas encore rendu.')
+        response = FileResponse(path.open('rb'), content_type='video/mp4')
+        response['Content-Disposition'] = _attachment_header(path.name, f'montage-{montage.pk}.mp4')
+        return response

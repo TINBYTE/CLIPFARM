@@ -16,5 +16,9 @@ anthropic
 gunicorn
 webvtt-py
 typing_extensions>=4.14.1
+sherpa-onnx  # suppression de la musique d'un clip (voix seule)
 gallery-dl  # comptes Instagram (Comptes > Synchroniser)
 pillow  # emojis couleur dans le rendu des clips
+google-api-python-client  # déploiement YouTube (Clips > YouTube)
+google-auth-oauthlib
+google-auth-httplib2

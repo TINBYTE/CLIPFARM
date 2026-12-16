@@ -12,6 +12,7 @@ Réglages pris dans ``edit_settings`` (tous optionnels, valeurs par défaut = an
 - zoom : {enabled, amount} (zoom lent sur toute la durée, ex. 0.08 = +8 %)
 - fade : {enabled} (fondu d'entrée et de sortie, image et son)
 - voice_volume, music_fade_in, music_fade_out, music_ducking, loudnorm
+- voice_track : fichier son qui remplace celui de la vidéo (voix sans musique), même début et même durée que l'extrait
 """
 
 from __future__ import annotations
@@ -41,12 +42,24 @@ from config import (
 )
 
 FIT_MODES = ('blur', 'bars', 'crop', 'original')
-# Emojis : drawtext (Arial) les affiche en carrés ; ils passent par des images PNG (outil Emojis).
-_EMOJI_RE = re.compile('[🀀-🫿☀-➿️‍🇦-🇿]+')
+# Emojis : drawtext (Arial) les affiche en carrés. Un texte qui en contient est donc
+# dessiné en PNG (Arial + Segoe UI Emoji en couleur) puis superposé comme une image.
+_EMOJI_RE = re.compile(
+    '[\U0001F000-\U0001FAFF\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\u2190-\u21FF'
+    '\u3030\u303D\u3297\u3299\u203C\u2049\u2122\u2139\u24C2\u25AA-\u25FE'
+    '\uFE0F\u200D\u20E3\U0001F1E6-\U0001F1FF\U000E0020-\U000E007F]+'
+)
+EMOJI_FONT = Path(r'C:\Windows\Fonts\seguiemj.ttf')
 
 
 def strip_emoji(text: str) -> str:
-    return re.sub(r'[ 	]{2,}', ' ', _EMOJI_RE.sub('', text or '')).strip()
+    return re.sub(r'[ \t]{2,}', ' ', _EMOJI_RE.sub('', text or '')).strip()
+
+
+def has_emoji(text: str) -> bool:
+    return bool(_EMOJI_RE.search(text or ''))
+
+
 QUALITY_CRF = {'high': 18, 'standard': CRF, 'light': 23}
 
 
@@ -113,16 +126,80 @@ def _enable_expr(item: dict, duration: float) -> str:
 
 TITLE_SIDE_MARGIN = 60
 TITLE_MAX_LINES = 3
+TITLE_BOX_PADDING = 18
+TITLE_EDGE_MARGIN = 40  # titre aligné à gauche / à droite : distance du bord du cadre
+
+FONT_DIR = Path(r'C:\Windows\Fonts')
+# Polices proposées dans l'éditeur. MÊME TABLE que frontend/src/lib/textStyle.js.
+# (fichier normal, fichier gras, largeur moyenne d'un caractère / taille : normal, gras)
+# Largeurs mesurées avec Pillow sur un titre type, ramenées à la règle historique d'Arial (0.56).
+FONTS = {
+    'arial': ('arial.ttf', 'arialbd.ttf', 0.56, 0.59),
+    'arial_black': ('ariblk.ttf', 'ariblk.ttf', 0.67, 0.67),
+    'impact': ('impact.ttf', 'impact.ttf', 0.48, 0.48),
+    'bahnschrift': ('bahnschrift.ttf', 'bahnschrift.ttf', 0.55, 0.58),
+    'segoe': ('segoeui.ttf', 'segoeuib.ttf', 0.55, 0.58),
+    'segoe_black': ('seguibl.ttf', 'seguibl.ttf', 0.61, 0.61),
+    'verdana': ('verdana.ttf', 'verdanab.ttf', 0.63, 0.69),
+    'trebuchet': ('trebuc.ttf', 'trebucbd.ttf', 0.55, 0.57),
+    'georgia': ('georgia.ttf', 'georgiab.ttf', 0.56, 0.64),
+    'comic': ('comic.ttf', 'comicbd.ttf', 0.58, 0.62),
+    'courier': ('cour.ttf', 'courbd.ttf', 0.68, 0.68),
+    'tahoma': ('tahoma.ttf', 'tahomabd.ttf', 0.55, 0.62),
+}
+# Polices qui contiennent l'arabe ; pour les autres, les mots arabes passent en Arial.
+ARABIC_FONTS = {'arial', 'segoe', 'courier', 'tahoma'}
+UPPERCASE_WIDTH = 1.15
+ALIGNS = ('left', 'center', 'right')
+ANIMATIONS_IN = ('none', 'fade', 'slide_up', 'slide_down', 'slide_left', 'slide_right', 'zoom', 'pop')
+ANIMATIONS_OUT = ('none', 'fade', 'slide_up', 'slide_down', 'slide_left', 'slide_right', 'zoom')
+_RTL = '\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF'
+_RTL_RE = re.compile(f'[{_RTL}]')
+_LTR_RE = re.compile('[A-Za-z\u00C0-\u024F\u0370-\u04FF]')
+# Mots arabes consécutifs (avec espaces, ponctuation et chiffres entre eux) = un seul morceau.
+_ARABIC_RUN_RE = re.compile(f'[{_RTL}]+(?:[\\s\u060C\u061B\u061F.,!?0-9\u0660-\u0669]+[{_RTL}]+)*')
 
 
-def wrap_title(text: str, font_size: int, width: int = TARGET_WIDTH) -> list[str]:
+def text_style(raw: dict | None, *, bold: bool, stroke: int) -> dict:
+    """Options de style d'un texte (titre ou texte libre), bornées. ``bold``/``stroke`` = défauts."""
+    raw = raw or {}
+    return {
+        'font': raw.get('font') if raw.get('font') in FONTS else 'arial',
+        'bold': bool(raw.get('bold', bold)),
+        'stroke_width': int(_num(raw.get('stroke_width'), stroke, 0, 20)),
+        'stroke_color': str(raw.get('stroke_color') or '#000000'),
+        'shadow': bool(raw.get('shadow')),
+        'radius': int(_num(raw.get('radius'), 0, 0, 80)),
+        'align': raw.get('align') if raw.get('align') in ALIGNS else 'center',
+        'uppercase': bool(raw.get('uppercase')),
+        'anim_in': raw.get('anim_in') if raw.get('anim_in') in ANIMATIONS_IN else 'none',
+        'anim_out': raw.get('anim_out') if raw.get('anim_out') in ANIMATIONS_OUT else 'none',
+        'anim_duration': _num(raw.get('anim_duration'), 0.4, 0.1, 2),
+    }
+
+
+def _font_path(font: str, bold: bool) -> Path:
+    regular, bold_file, _, _ = FONTS.get(font, FONTS['arial'])
+    path = FONT_DIR / (bold_file if bold else regular)
+    return path if path.exists() else FONT_DIR / ('arialbd.ttf' if bold else 'arial.ttf')
+
+
+def char_width(style: dict) -> float:
+    """Largeur moyenne d'un caractère / taille de police (règle de retour à la ligne)."""
+    _, _, regular, bold = FONTS.get(style['font'], FONTS['arial'])
+    return (bold if style['bold'] else regular) * (UPPERCASE_WIDTH if style['uppercase'] else 1)
+
+
+def wrap_title(text: str, font_size: int, width: int = TARGET_WIDTH, char_w: float = 0.56) -> list[str]:
     """Coupe le titre en lignes qui tiennent dans la largeur de sortie (même règle que l'aperçu)."""
-    max_chars = max(8, int((width - 2 * TITLE_SIDE_MARGIN) / (font_size * 0.56)))
+    max_chars = max(8, int((width - 2 * TITLE_SIDE_MARGIN) / (font_size * char_w)))
     lines: list[str] = []
     current = ''
     for word in (text or '').split():
         candidate = f'{current} {word}'.strip()
-        if current and len(candidate) > max_chars:
+        # Longueur en unités UTF-16, comme String.length dans l'aperçu : un emoji compte
+        # pour 2 (≈ sa largeur réelle), et l'aperçu coupe les lignes au même endroit.
+        if current and len(candidate.encode('utf-16-le')) // 2 > max_chars:
             lines.append(current)
             current = word
         else:
@@ -144,6 +221,318 @@ def _text_file(content: str) -> Path:
     return path
 
 
+def _rgba(color, default: str) -> tuple[int, int, int, int]:
+    """#RRGGBB ou #RRGGBBAA -> (r, g, b, a) pour Pillow (même règle que _drawtext_color)."""
+    value = str(color or default).strip().lstrip('#')
+    if len(value) not in (6, 8) or any(c not in '0123456789abcdefABCDEF' for c in value):
+        value = default.lstrip('#')
+    alpha = int(value[6:8], 16) if len(value) == 8 else 255
+    return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16), alpha
+
+
+def _rgba_hex(color, default: str) -> str:
+    red, green, blue, alpha = _rgba(color, default)
+    return f'#{red:02x}{green:02x}{blue:02x}{alpha:02x}'
+
+
+def shadow_metrics(font_size: int) -> tuple[int, int, int]:
+    """Ombre portée : (décalage, flou, marge ajoutée autour de l'image)."""
+    offset = max(2, round(font_size * 0.05))
+    blur = max(1, round(font_size * 0.06))
+    return offset, blur, offset + 2 * blur
+
+
+def _line_runs(line: str, split_arabic: bool) -> list[tuple[str, str]]:
+    """Ligne -> morceaux (texte, 'text' | 'arabic' | 'emoji') dans l'ordre d'affichage."""
+    runs: list[tuple[str, str]] = []
+    # Groupe capturant : les morceaux d'indice impair sont les emojis.
+    for index, part in enumerate(re.split(f'({_EMOJI_RE.pattern})', line)):
+        if not part:
+            continue
+        if index % 2:
+            if part.strip('\uFE0F\u200D'):  # sélecteurs/jointures orphelins : rien à dessiner
+                runs.append((part, 'emoji'))
+        elif split_arabic:
+            for sub_index, sub in enumerate(re.split(f'({_ARABIC_RUN_RE.pattern})', part)):
+                if sub:
+                    runs.append((sub, 'arabic' if sub_index % 2 else 'text'))
+        else:
+            runs.append((part, 'text'))
+    # Ligne de droite à gauche (première lettre forte arabe/hébreu) : morceaux inversés.
+    # L'intérieur de chaque morceau est ordonné par raqm.
+    first_rtl, first_ltr = _RTL_RE.search(line), _LTR_RE.search(line)
+    if first_rtl and (not first_ltr or first_rtl.start() < first_ltr.start()):
+        runs.reverse()
+    return runs
+
+
+def render_text_image(
+    lines: list[str],
+    font_size: int,
+    fontfile: str | Path,
+    color,
+    box_color=None,
+    padding: int = 0,
+    border: int = 0,
+    line_spacing: int = 0,
+    *,
+    border_color='#000000d9',
+    shadow: bool = False,
+    radius: int = 0,
+    align: str = 'center',
+    arabic_fontfile: str | Path | None = None,
+    variation: str | None = None,
+) -> Path | None:
+    """Texte -> PNG transparent, équivalent visuel de drawtext, avec emojis en couleur.
+
+    Le texte est écrit avec ``fontfile``, les mots arabes avec ``arabic_fontfile`` (police
+    de secours), les emojis avec Segoe UI Emoji. ``box_color`` : fond derrière tout le bloc
+    (comme box=1:boxborderw=padding), coins arrondis de ``radius`` px. ``border`` : contour
+    du texte (comme borderw). ``shadow`` : ombre portée, qui agrandit l'image de
+    shadow_metrics()[2] px de chaque côté. None si Pillow ou les polices manquent.
+    """
+    lines = [line for line in (lines or []) if line.strip()]
+    if not lines or not EMOJI_FONT.exists() or not Path(fontfile).exists():
+        return None
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    except ImportError:
+        return None
+
+    text_font = ImageFont.truetype(str(fontfile), font_size)
+    if variation:
+        try:
+            text_font.set_variation_by_name(variation)
+        except Exception:
+            pass
+    arabic_font = text_font
+    if arabic_fontfile and Path(arabic_fontfile).exists() and Path(arabic_fontfile) != Path(fontfile):
+        arabic_font = ImageFont.truetype(str(arabic_fontfile), font_size)
+    emoji_font = ImageFont.truetype(str(EMOJI_FONT), font_size)
+    fonts = {'text': text_font, 'arabic': arabic_font, 'emoji': emoji_font}
+    ascent, descent = text_font.getmetrics()
+    line_h = ascent + descent
+
+    layout = []
+    for line in lines:
+        runs = [(part, kind, fonts[kind].getlength(part)) for part, kind in _line_runs(line, arabic_font is not text_font)]
+        layout.append((runs, sum(width for _, _, width in runs)))
+
+    border = max(0, int(border))
+    pad = max(0, int(padding))
+    margin = shadow_metrics(font_size)[2] if shadow else 0
+    inner_w = int(max(width for _, width in layout) + 0.999)
+    block_w = inner_w + 2 * border
+    block_h = len(layout) * line_h + (len(layout) - 1) * line_spacing + 2 * border
+    size = (block_w + 2 * (pad + margin), block_h + 2 * (pad + margin))
+
+    text_mask = Image.new('L', size, 0)
+    stroke_mask = Image.new('L', size, 0)
+    emoji_layer = Image.new('RGBA', size, (0, 0, 0, 0))
+    draw_text, draw_stroke, draw_emoji = ImageDraw.Draw(text_mask), ImageDraw.Draw(stroke_mask), ImageDraw.Draw(emoji_layer)
+
+    left = margin + pad + border
+    y = margin + pad + border
+    for runs, line_w in layout:
+        free = inner_w - line_w
+        x = left + {'left': 0, 'right': free}.get(align, free / 2)
+        baseline = y + ascent
+        for part, kind, width in runs:
+            font = fonts[kind]
+            if kind == 'emoji':
+                draw_emoji.text((x, baseline), part, font=font, anchor='ls', embedded_color=True)
+            else:
+                draw_text.text((x, baseline), part, font=font, anchor='ls', fill=255)
+                if border:
+                    draw_stroke.text((x, baseline), part, font=font, anchor='ls', fill=255,
+                                     stroke_width=border, stroke_fill=255)
+            x += width
+        y += line_h + line_spacing
+
+    def tinted(mask, rgba):
+        layer = Image.new('RGBA', size, rgba[:3] + (0,))
+        layer.putalpha(mask.point(lambda v: v * rgba[3] // 255))
+        return layer
+
+    glyphs = Image.new('RGBA', size, (0, 0, 0, 0))
+    if border:
+        glyphs = Image.alpha_composite(glyphs, tinted(stroke_mask, _rgba(border_color, '#000000d9')))
+    glyphs = Image.alpha_composite(glyphs, tinted(text_mask, _rgba(color, '#FFFFFF')))
+    glyphs = Image.alpha_composite(glyphs, emoji_layer)
+
+    image = Image.new('RGBA', size, (0, 0, 0, 0))
+    box = _rgba(box_color, '#00000000') if box_color else None
+    if box and box[3]:
+        corner = min(int(radius), (size[1] - 2 * margin) // 2)
+        ImageDraw.Draw(image).rounded_rectangle(
+            (margin, margin, size[0] - margin - 1, size[1] - margin - 1), radius=corner, fill=box)
+    if shadow:
+        offset, blur, _ = shadow_metrics(font_size)
+        shade = Image.new('L', size, 0)
+        shade.paste(glyphs.getchannel('A').point(lambda v: int(v * 0.7)), (offset, offset))
+        image = Image.alpha_composite(image, tinted(shade.filter(ImageFilter.GaussianBlur(blur)), (0, 0, 0, 255)))
+    image = Image.alpha_composite(image, glyphs)
+
+    folder = Path(tempfile.gettempdir()) / 'clipfarm'
+    folder.mkdir(exist_ok=True)
+    key = json.dumps([lines, font_size, str(fontfile), str(color), str(box_color), padding, border, line_spacing,
+                      str(border_color), shadow, radius, align, str(arabic_fontfile), variation])
+    path = folder / f"textimg_{hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]}.png"
+    image.save(path)
+    return path
+
+
+def _fonts(edit_settings: dict) -> tuple[str, str]:
+    fontfile = edit_settings.get('fontfile') or r'C:\Windows\Fonts\arial.ttf'
+    bold_fontfile = edit_settings.get('bold_fontfile') or r'C:\Windows\Fonts\arialbd.ttf'
+    if not Path(bold_fontfile).exists():
+        bold_fontfile = fontfile
+    return fontfile, bold_fontfile
+
+
+def _overlay_has_box(item: dict) -> bool:
+    bg = str(item.get('bg_color') or '#00000000')
+    return len(bg.lstrip('#')) != 8 or not bg.lower().endswith('00')
+
+
+def title_style(edit_settings: dict) -> dict:
+    return text_style(edit_settings.get('title_style'), bold=False, stroke=0)
+
+
+def overlay_style(item: dict) -> dict:
+    return text_style(item, bold=item.get('bold', True), stroke=0 if _overlay_has_box(item) else 3)
+
+
+def _needs_image(text: str, style: dict, legacy: dict) -> bool:
+    """PNG nécessaire : emojis, ou une option que drawtext ne sait pas faire."""
+    keys = ('font', 'bold', 'stroke_width', 'stroke_color', 'shadow', 'radius', 'align', 'anim_in', 'anim_out')
+    return has_emoji(text) or any(style[k] != legacy[k] for k in keys)
+
+
+def _styled_png(lines, size, style, color, box_color, padding, line_spacing, max_w):
+    """PNG d'un texte stylé, réduit s'il dépasse ``max_w`` -> {path, w, h, margin, pad} ou None."""
+    from PIL import Image
+    variation = 'Bold' if style['font'] == 'bahnschrift' and style['bold'] else None
+    arabic = None if style['font'] in ARABIC_FONTS else _font_path('arial', style['bold'])
+    path = render_text_image(
+        lines, size, _font_path(style['font'], style['bold']), color,
+        box_color=box_color, padding=padding, border=style['stroke_width'], line_spacing=line_spacing,
+        border_color=style['stroke_color'] if 'stroke_color' in style else '#000000d9',
+        shadow=style['shadow'], radius=style['radius'], align=style['align'],
+        arabic_fontfile=arabic, variation=variation,
+    )
+    if not path:
+        return None
+    margin = shadow_metrics(size)[2] if style['shadow'] else 0
+    with Image.open(path) as image:
+        width, height = image.size
+        ratio = min(1.0, max_w / width)
+        if ratio < 1:
+            width, height = max(2, int(width * ratio)), max(2, int(height * ratio))
+            path = path.with_name(f'{path.stem}_{width}.png')
+            image.resize((width, height), Image.LANCZOS).save(path)
+    return {'path': str(path), 'w': width, 'h': height, 'margin': margin * ratio, 'pad': padding * ratio}
+
+
+def prepare_text_images(edit_settings: dict, out_size: tuple[int, int]) -> list[dict]:
+    """Titre et textes libres à dessiner en PNG (emojis ou styles avancés).
+
+    Chaque entrée : {key: 'title' | 'text_<i>', path, w, h, cx, cy (centre au repos, px),
+    style, start, end}. Les autres textes restent en drawtext.
+    """
+    out_w, out_h = out_size
+    result = []
+    title_text = str(edit_settings.get('title_text') or '').strip()
+    t_style = title_style(edit_settings)
+    if t_style['uppercase']:
+        title_text = title_text.upper()
+    if edit_settings.get('title_enabled') and title_text and _needs_image(title_text, t_style, text_style({}, bold=False, stroke=0)):
+        size = max(16, min(160, int(edit_settings.get('title_font_size') or 52)))
+        lines = wrap_title(title_text, size, out_w, char_width(t_style))
+        png = _styled_png(
+            lines, size, t_style, edit_settings.get('title_color') or '#FFFFFF',
+            _rgba_hex(edit_settings.get('title_bg_color'), '#000000cc'), TITLE_BOX_PADDING,
+            int(size * 0.2) if len(lines) > 1 else 0, out_w - 2 * 16,
+        )
+        if png:
+            top = max(16, int(edit_settings.get('title_position_y', 50))) - png['pad'] - png['margin']
+            if t_style['align'] == 'left':
+                cx = TITLE_EDGE_MARGIN - png['margin'] + png['w'] / 2
+            elif t_style['align'] == 'right':
+                cx = out_w - TITLE_EDGE_MARGIN + png['margin'] - png['w'] / 2
+            else:
+                cx = out_w / 2
+            raw = edit_settings.get('title_style') or {}
+            result.append({**png, 'key': 'title', 'cx': cx, 'cy': top + png['h'] / 2, 'style': t_style,
+                           'start': raw.get('start'), 'end': raw.get('end')})
+    for index, item in enumerate(edit_settings.get('text_overlays') or []):
+        style = overlay_style(item)
+        text = str(item.get('text') or '').strip()
+        if style['uppercase']:
+            text = text.upper()
+        legacy = text_style({}, bold=style['bold'], stroke=0 if _overlay_has_box(item) else 3)
+        if not text or not _needs_image(text, style, legacy):
+            continue
+        size = int(_num(item.get('font_size'), 64, 16, 220))
+        boxed = _overlay_has_box(item)
+        if 'stroke_color' not in item:
+            style['stroke_color'] = '#000000d9'  # contour historique : noir à 85 %
+        png = _styled_png(
+            text.split('\n'), size, style, item.get('color') or '#FFFFFF',
+            _rgba_hex(item.get('bg_color'), '#000000b3') if boxed else None,
+            max(8, size // 4) if boxed else 0, int(size * 0.15), out_w * 1.5,
+        )
+        if png:
+            result.append({**png, 'key': f'text_{index}', 'style': style,
+                           'cx': _num(item.get('x'), 0.5, -0.5, 1.5) * out_w,
+                           'cy': _num(item.get('y'), 0.3, -0.5, 1.5) * out_h,
+                           'start': item.get('start'), 'end': item.get('end')})
+    return result
+
+
+def _text_image_steps(current: str, info: dict, total: float, out_w: int, out_h: int, nxt) -> tuple[list[str], str]:
+    """Superpose un texte en PNG, avec ses animations d'entrée / de sortie."""
+    style = info['style']
+    start = _num(info.get('start'), 0, 0, total)
+    end = info.get('end')
+    end = total if end in (None, '') else _num(end, total, start, total)
+    dur = min(style['anim_duration'], max(0.05, end - start) / 2)
+    a_in, a_out = style['anim_in'], style['anim_out']
+    p = f'clip((t-{start:.3f})/{dur:.3f},0,1)'          # 0 -> 1 pendant l'entrée
+    q = f'clip((t-{end - dur:.3f})/{dur:.3f},0,1)'      # 0 -> 1 pendant la sortie
+
+    chain = ['format=rgba']
+    if a_in != 'none':
+        chain.append(f"fade=t=in:st={start:.3f}:d={dur * (0.5 if a_in == 'pop' else 1):.3f}:alpha=1")
+    if a_out != 'none':
+        chain.append(f'fade=t=out:st={end - dur:.3f}:d={dur:.3f}:alpha=1')
+    factors = []
+    if a_in == 'zoom':
+        factors.append(f'(0.6+0.4*(1-pow(1-{p},3)))')
+    elif a_in == 'pop':  # « back out » : dépasse un peu puis se pose
+        factors.append(f'max(0.05,1+2.70158*pow({p}-1,3)+1.70158*pow({p}-1,2))')
+    if a_out == 'zoom':
+        factors.append(f'(1-0.4*pow({q},2))')
+    if factors:
+        s = '*'.join(factors)
+        chain.append(f"scale=w='max(2,trunc(iw*{s}/2)*2)':h='max(2,trunc(ih*{s}/2)*2)':eval=frame")
+
+    shift_v, shift_h = 0.08 * out_h, 0.25 * out_w
+    ease_in, ease_out = f'pow(1-{p},3)', f'pow({q},3)'
+    dx, dy = '', ''
+    dy += {'slide_up': f'+{shift_v:.0f}*{ease_in}', 'slide_down': f'-{shift_v:.0f}*{ease_in}'}.get(a_in, '')
+    dx += {'slide_left': f'+{shift_h:.0f}*{ease_in}', 'slide_right': f'-{shift_h:.0f}*{ease_in}'}.get(a_in, '')
+    dy += {'slide_up': f'-{shift_v:.0f}*{ease_out}', 'slide_down': f'+{shift_v:.0f}*{ease_out}'}.get(a_out, '')
+    dx += {'slide_left': f'-{shift_h:.0f}*{ease_out}', 'slide_right': f'+{shift_h:.0f}*{ease_out}'}.get(a_out, '')
+
+    src, label = nxt('tx'), nxt()
+    enable = _enable_expr({'start': start, 'end': None if end >= total - 1e-3 else end}, total)
+    return [
+        f"[{info['input']}:v]{','.join(chain)}{src}",
+        f"{current}{src}overlay=x='{info['cx']:.0f}-w/2{dx}':y='{info['cy']:.0f}-h/2{dy}':eof_action=repeat{enable}{label}",
+    ], label
+
+
 def build_filter_complex(
     background_mode: str,
     speed: float,
@@ -155,8 +544,15 @@ def build_filter_complex(
     image_inputs: list[dict] | None = None,
     duration: float | None = None,
     output_size: tuple[int, int] | None = None,
+    text_images: dict[str, dict] | None = None,
+    voice_input: int = 0,
 ) -> str:
-    """Graphe ffmpeg complet. Entrées : 0 = vidéo, 1 = musique (si music), puis images (image_inputs[i]['input'])."""
+    """Graphe ffmpeg complet. Entrées : 0 = vidéo, 1 = musique (si music), puis images (image_inputs[i]['input']).
+
+    ``text_images`` : {'title' | 'text_<i>': entrée de prepare_text_images() + 'input' (n° d'entrée)}
+    pour les textes rendus en PNG (emojis, styles, animations), à la place de drawtext.
+    ``voice_input`` : entrée qui porte le son du clip (0 = la vidéo elle-même).
+    """
     edit_settings = edit_settings or {}
     mode = edit_settings.get('fit') or background_mode or BACKGROUND_MODE
     if mode not in FIT_MODES:
@@ -171,12 +567,10 @@ def build_filter_complex(
     title_font_size = max(16, min(160, int(edit_settings.get('title_font_size') or 52)))
     title_color = _drawtext_color(edit_settings.get('title_color'), '#FFFFFF')
     title_box_color = _drawtext_color(edit_settings.get('title_bg_color'), '#000000cc')
-    caption_text = str(edit_settings.get('caption_text') or '').strip()
+    caption_text = strip_emoji(str(edit_settings.get('caption_text') or ''))  # drawtext : pas d'emojis
     captions_file = edit_settings.get('captions_file')
-    fontfile = edit_settings.get('fontfile') or r'C:\Windows\Fonts\arial.ttf'
-    bold_fontfile = edit_settings.get('bold_fontfile') or r'C:\Windows\Fonts\arialbd.ttf'
-    if not Path(bold_fontfile).exists():
-        bold_fontfile = fontfile
+    fontfile, bold_fontfile = _fonts(edit_settings)
+    text_images = text_images or {}
     # Deux niveaux d'échappement ffmpeg : guillemets + « \: ». Sans cela, le « : »
     # de « C:\ » coupait l'option et tout titre incrusté échouait sous Windows.
     fontfile_arg = _escape_filter_path(fontfile)
@@ -287,8 +681,17 @@ def build_filter_complex(
         )
         current = label
 
-    if title_enabled and title_text:
+    t_style = title_style(edit_settings)
+    if t_style['uppercase']:
+        title_text = title_text.upper()
+    if title_enabled and title_text and 'title' in text_images:
+        # Titre en PNG (emojis, police, contour, ombre, animation…), boîte au même endroit que drawtext.
+        new_steps, current = _text_image_steps(current, text_images['title'], total, out_w, out_h, nxt)
+        steps += new_steps
+    elif title_enabled and title_text:
         title_lines = wrap_title(title_text, title_font_size, out_w)
+        title_raw = edit_settings.get('title_style') or {}
+        title_enable = _enable_expr({'start': title_raw.get('start'), 'end': title_raw.get('end')}, total)
         multiline = ''
         if len(title_lines) > 1:
             multiline = f":line_spacing={int(title_font_size * 0.2)}"
@@ -299,20 +702,26 @@ def build_filter_complex(
         steps.append(
             f"{current}drawtext=fontfile='{fontfile_arg}':textfile='{_escape_filter_path(title_file)}':expansion=none:"
             f"fontcolor={title_color}:fontsize={title_font_size}:box=1:boxcolor={title_box_color}:boxborderw=18{multiline}:"
-            f"x=(w-text_w)/2:y={max(16, title_position_y)}{label}"
+            f"x=(w-text_w)/2:y={max(16, title_position_y)}{title_enable}{label}"
         )
         current = label
 
     # Textes libres (accroche, appel à l'action…), positionnés et limités dans le temps.
-    for item in edit_settings.get('text_overlays') or []:
+    for index, item in enumerate(edit_settings.get('text_overlays') or []):
+        if f'text_{index}' in text_images:
+            new_steps, current = _text_image_steps(current, text_images[f'text_{index}'], total, out_w, out_h, nxt)
+            steps += new_steps
+            continue
         text = strip_emoji(str(item.get('text') or ''))
+        if item.get('uppercase'):
+            text = text.upper()
         if not text:
             continue
         size = int(_num(item.get('font_size'), 64, 16, 220))
         font = _escape_filter_path(bold_fontfile if item.get('bold', True) else fontfile)
         bg = str(item.get('bg_color') or '#00000000')
         box = ''
-        if len(bg.lstrip('#')) != 8 or not bg.lower().endswith('00'):
+        if _overlay_has_box(item):
             box = f":box=1:boxcolor={_drawtext_color(bg, '#000000b3')}:boxborderw={max(8, size // 4)}"
         border = ':borderw=3:bordercolor=black@0.85' if not box else ''
         cx = _num(item.get('x'), 0.5, -0.5, 1.5) * out_w
@@ -362,7 +771,7 @@ def build_filter_complex(
     # ---------------------------------------------------------------- audio
     voice_volume = _num(edit_settings.get('voice_volume'), 1, 0, 3)
     if has_audio:
-        steps.append(f"[0:a]{_atempo_chain(speed) if retime else 'anull'},volume={voice_volume:.3f}[a0]")
+        steps.append(f"[{voice_input}:a]{_atempo_chain(speed) if retime else 'anull'},volume={voice_volume:.3f}[a0]")
     else:
         steps.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={total:.3f}[a0]")
     if music:
@@ -501,6 +910,17 @@ def render_vertical_clip(
     for offset, item in enumerate(images):
         item['input'] = first_image_input + offset
 
+    # Textes en PNG (emojis, styles, animations) : entrées ajoutées après les images.
+    text_pngs = prepare_text_images(edit_settings, out_size)
+    text_images = {}
+    for offset, item in enumerate(text_pngs):
+        item['input'] = first_image_input + len(images) + offset
+        text_images[item['key']] = item
+
+    # Voix sans musique : remplace le son de la vidéo (dernière entrée).
+    voice_track = edit_settings.get('voice_track') if has_audio else None
+    voice_input = first_image_input + len(images) + len(text_pngs) if voice_track else 0
+
     quality = str(edit_settings.get('quality') or 'standard')
     crf = QUALITY_CRF.get(quality, CRF)
 
@@ -516,6 +936,8 @@ def render_vertical_clip(
             image_inputs=images,
             duration=total,
             output_size=out_size,
+            text_images=text_images,
+            voice_input=voice_input,
         )
         return _ffmpeg_command(filter_complex)
 
@@ -530,8 +952,10 @@ def render_vertical_clip(
             if music_start > 0:
                 cmd += ["-ss", f"{music_start:.3f}"]
             cmd += ["-stream_loop", "-1", "-i", str(music_file)]
-        for item in images:
+        for item in images + text_pngs:
             cmd += ["-loop", "1", "-framerate", str(TARGET_FPS), "-i", item['path']]
+        if voice_track:
+            cmd += ["-i", str(voice_track)]
         cmd += [
             "-filter_complex",
             filter_complex,

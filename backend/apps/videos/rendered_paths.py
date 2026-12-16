@@ -1,13 +1,17 @@
 """Emplacement des clips rendus : il suit l'arborescence des dossiers de vidéos.
 
-    media/videos/rendered/<dossier>/<sous-dossier>/<video_id>.mp4        (vidéo entière)
-    media/videos/rendered/<dossier>/<sous-dossier>/<video_id>_clip03.mp4 (clip découpé)
+    media/videos/rendered/<dossier>/<sous-dossier>/<titre du clip>.mp4
+    (sans titre : <video_id>.mp4 pour la vidéo entière, <video_id>_clip03.mp4 pour un clip découpé)
+
+Le fichier porte le titre du clip (YouTube en fait le titre par défaut) ; changer le
+titre renomme le rendu (relocate_rendered).
 
 Tous les rendus d'un même dossier sont donc rangés ensemble. Une vidéo hors dossier
 garde un dossier à son nom : media/videos/rendered/<video_id>/.
 Déplacer une vidéo ou renommer un dossier déplace ses rendus (relocate_rendered).
 """
 import re
+import unicodedata
 from pathlib import Path
 
 from django.conf import settings
@@ -35,24 +39,42 @@ def rendered_dir(video) -> Path:
     return rendered_root().joinpath(*[_safe(p) for p in folder.path.split('/')])
 
 
+_TITLE_BAD_CHARS = re.compile(r'[<>"/\\|?*\x00-\x1f]+')
+
+
+def title_stem(title: str) -> str:
+    """Titre du clip utilisable comme nom de fichier Windows (vide si rien d'utilisable)."""
+    # Caractères invisibles (isolats bidi U+2066-2069, ZWJ…) : illisibles dans un nom de fichier.
+    title = ''.join(c for c in str(title or '') if unicodedata.category(c) != 'Cf').replace(':', ' -')
+    title = ' '.join(_TITLE_BAD_CHARS.sub(' ', title).split()).rstrip('. ')
+    return title[:100].rstrip('. ')
+
+
 def rendered_path(clip) -> Path:
-    """Chemin cible du rendu de ce clip (unique : suffixé par l'id du clip en cas de collision)."""
+    """Chemin cible du rendu de ce clip : son titre, suffixé « (2) », « (3) »… en cas de doublon."""
     from .models import Clip
 
     video = clip.video
     meta = clip.metadata or {}
     folder_dir = rendered_dir(video)
-    base = _video_key(video)
-    if not meta.get('whole_video'):
-        rank = getattr(getattr(clip, 'moment', None), 'rank', None)
-        base = f'{base}_clip{int(rank):02d}' if rank else f'{base}_c{clip.pk}'
-        if video.folder is None:
-            base = f'clip{int(rank):02d}' if rank else f'c{clip.pk}'
-    target = folder_dir / f'{base}.mp4'
-    taken = Clip.objects.exclude(pk=clip.pk).filter(file_path=str(target)).exists()
-    if taken:
-        target = folder_dir / f'{base}_{clip.pk}.mp4'
-    return target
+    base = title_stem(clip.ai_title)
+    if not base:
+        base = _video_key(video)
+        if not meta.get('whole_video'):
+            rank = getattr(getattr(clip, 'moment', None), 'rank', None)
+            base = f'{base}_clip{int(rank):02d}' if rank else f'{base}_c{clip.pk}'
+            if video.folder is None:
+                base = f'clip{int(rank):02d}' if rank else f'c{clip.pk}'
+    current = str(Path(clip.file_path).resolve()).lower() if clip.file_path else ''
+    others = Clip.objects.exclude(pk=clip.pk)
+    n = 1
+    while True:
+        target = folder_dir / (f'{base}.mp4' if n == 1 else f'{base} ({n}).mp4')
+        mine = current and str(target.resolve()).lower() == current
+        taken = not mine and (others.filter(file_path__iexact=str(target)).exists() or target.exists())
+        if not taken:
+            return target
+        n += 1
 
 
 def is_rendered_file(path) -> bool:
