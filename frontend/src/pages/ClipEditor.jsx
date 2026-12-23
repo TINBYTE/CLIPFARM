@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Download, Loader2, Play, RotateCcw, Square, Check, AlertTriangle, Clapperboard, Copy, FileText, FolderDown, Sparkles, Type } from 'lucide-react'
-import { fetchVideo, fetchVideoClips, mediaUrl, updateCaptionsOffset } from '../api/videos'
-import { applyClipEdits, stopAllRenders, downloadClipUrl, fetchClipLot, videoScriptsUrl, fetchClipEdit, fetchClipVocals, regenerateClipMetadata, updateClip } from '../api/clips'
-import ClipPreview, { clipWindow, titleLines as wrapTitleLines } from '../components/ClipPreview'
+import { ArrowLeft, Download, Loader2, Play, RotateCcw, Square, Check, AlertTriangle, Clapperboard, Copy, FileText, FolderDown, Sparkles, Trash2, Type } from 'lucide-react'
+import { mediaUrl } from '../api/media'
+import { fetchVideo, fetchVideoClips, updateCaptionsOffset } from '../api/videos'
+import { applyClipEdits, clipBulkAction, stopAllRenders, downloadClipUrl, fetchClipLot, videoScriptsUrl, fetchClipEdit, fetchClipVocals, regenerateClipMetadata, updateClip } from '../api/clips'
+import ClipPreview, { clipWindow, titleLines as wrapTitleLines } from '../components/clips/ClipPreview'
 import TextStyleControls, { TimingControls } from '../components/editor/TextStyleControls'
-import StatusBadge from '../components/StatusBadge'
-import TranscriptSync from '../components/TranscriptSync'
-import { ClipFileName, DeployToggle } from '../components/ClipDeploy'
-import ClipScriptViewer from '../components/ClipScriptViewer'
-import { EmptyState, ErrorState, Spinner, formatDuration, useToast } from '../components/ui'
-import { cn } from '../lib/utils'
+import StatusBadge from '../components/common/StatusBadge'
+import TranscriptSync from '../components/transcript/TranscriptSync'
+import { ClipFileName, DeployToggle } from '../components/clips/ClipDeploy'
+import ClipScriptViewer from '../components/clips/ClipScriptViewer'
+import { EmptyState, ErrorState, Spinner, formatDuration, useToast } from '../components/common/ui'
+import { cn, keptByMontage } from '../lib/utils'
 import { ColorRow, Section, Segmented, Slider, Switch } from '../components/editor/controls'
 import {
   EffectsSection,
@@ -19,7 +20,7 @@ import {
   MusicSection,
   OverlaysSection,
   TrimSection,
-  VoiceOnlySection,
+  OriginalSoundSection,
   normalizeExtras,
   outputSize,
 } from '../components/editor/EditorTools'
@@ -235,7 +236,7 @@ function ClipPublishPanel({ clip, index, onSaved, notify, onOpenScript }) {
 
 /* ------------------------------------------------------------------ Liste des clips */
 
-function ClipListItem({ clip, index, active, selected, selectable, onSelect, onToggle, showVideo }) {
+function ClipListItem({ clip, index, active, selected, selectable, onSelect, onToggle, onDelete, showVideo }) {
   const duration = clip.metadata?.duration
   return (
     <li>
@@ -283,9 +284,31 @@ function ClipListItem({ clip, index, active, selected, selectable, onSelect, onT
             {clip.is_deployed && <span className="font-medium text-emerald-700">· déployé</span>}
           </div>
         </div>
+        <button
+          type="button"
+          className={cn('icon-button !h-7 !w-7 shrink-0 hover:!text-rose-600 focus:opacity-100 group-hover:opacity-100', active ? 'opacity-100' : 'opacity-0')}
+          onClick={(e) => {
+            e.stopPropagation()
+            onDelete(clip.id)
+          }}
+          aria-label={`Supprimer le clip ${index + 1}`}
+          title="Supprimer du disque"
+        >
+          <Trash2 size={13} />
+        </button>
       </div>
     </li>
   )
+}
+
+/** Ferme les fichiers que la page lit encore : Windows refuse de supprimer un fichier ouvert. */
+function releaseVideos(urls) {
+  document.querySelectorAll('video').forEach((el) => {
+    if (!urls.some((url) => el.src.startsWith(url))) return
+    el.pause()
+    el.removeAttribute('src')
+    el.load()
+  })
 }
 
 /* ------------------------------------------------------------------ Page */
@@ -321,7 +344,9 @@ export default function ClipEditor() {
     refetchInterval: (query) => ((query.state.data?.results || []).some((c) => c.status === 'rendering') ? 2000 : false),
   })
 
-  const clips = useMemo(() => clipsQuery.data?.results || [], [clipsQuery.data])
+  const [deleting, setDeleting] = useState(() => new Set()) // clips en cours de suppression, déjà masqués
+  const clips = useMemo(() => (clipsQuery.data?.results || []).filter((c) => !deleting.has(c.id)), [clipsQuery.data, deleting])
+  const clipIds = useMemo(() => clips.map((c) => c.id), [clips])
   const lotName = isLot ? clipsQuery.data?.name : ''
   const backTo = isLot ? clipsQuery.data?.back || '/videos' : `/videos/${routeVideoId}`
   const activeId = Number(params.get('clip')) || clips[0]?.id
@@ -420,7 +445,7 @@ export default function ClipEditor() {
   }, [clips, renderBatch, notify, queryClient, clipsQuery.dataUpdatedAt])
 
   // Voix sans musique du clip affiché (aperçu) ; relu pendant le calcul.
-  const removeMusic = Boolean(settings.extras.effects.remove_music)
+  const removeMusic = Boolean(settings.extras.effects.remove_music && !settings.extras.effects.mute_original)
   const vocalsQuery = useQuery({
     queryKey: ['clip-vocals', activeClip?.id],
     queryFn: () => fetchClipVocals(activeClip.id),
@@ -459,6 +484,44 @@ export default function ClipEditor() {
       setSubmitting(false)
     }
   }, [targetIds, submitting, rendering, settings, isLot, routeVideoId, scope, notify, refreshClips])
+
+  const deleteClips = useCallback(async (ids) => {
+    const doomed = clips.filter((c) => ids.includes(c.id))
+    if (!doomed.length || deleting.size) return
+    const cut = doomed.filter((c) => !c.metadata?.whole_video).length
+    const question = [
+      doomed.length === 1 ? `Supprimer définitivement « ${doomed[0].ai_title || 'ce clip'} » ?` : `Supprimer définitivement ${doomed.length} clips ?`,
+      cut < doomed.length ? 'La vidéo d’origine et le fichier rendu seront effacés du disque.' : 'Le fichier rendu sera effacé du disque.',
+      cut ? `${cut === doomed.length ? 'La' : `${cut} clip(s) découpé(s) : la`} vidéo longue d’origine est gardée, car d’autres clips peuvent en dépendre.` : '',
+      'Impossible à annuler.',
+    ]
+    if (!window.confirm(question.filter(Boolean).join('\n\n'))) return
+    // Clip voisin affiché à la place de celui qui part.
+    if (activeClip && ids.includes(activeClip.id)) {
+      const next = clips.slice(activeIndex).find((c) => !ids.includes(c.id)) || clips.slice(0, activeIndex).reverse().find((c) => !ids.includes(c.id))
+      if (next) selectClip(next.id)
+    }
+    const urls = doomed.map((c) => c.video_url)
+    if (activeClip && ids.includes(activeClip.id)) urls.push(video?.video_url)
+    releaseVideos(urls.filter(Boolean).map((url) => new URL(mediaUrl(url), window.location.href).href))
+    setDeleting(new Set(ids))
+    try {
+      const result = await clipBulkAction('delete_source', ids)
+      const gone = result.deleted.length
+      if (gone) notify(`${gone} clip(s) supprimé(s) du disque${result.sources ? `, dont ${result.sources} vidéo(s) d’origine` : ''}.`, 'success')
+      if (result.busy) notify(`${result.busy} clip(s) gardé(s) : rendu, envoi ou traitement en cours.`, 'error')
+      if (result.in_use) notify(keptByMontage(result), 'error')
+      if (result.locked) notify(`${result.locked} clip(s) gardé(s) : fichier ouvert dans un autre programme.`, 'error')
+      setSelection((s) => new Set([...s].filter((id) => !result.deleted.includes(id))))
+    } catch (err) {
+      notify(err.response?.data?.error || 'Suppression impossible.', 'error')
+    } finally {
+      await refreshClips()
+      setDeleting(new Set())
+      queryClient.invalidateQueries({ queryKey: ['clips'] })
+      queryClient.invalidateQueries({ queryKey: ['videos'] })
+    }
+  }, [clips, deleting, activeClip, activeIndex, video, selectClip, notify, refreshClips, queryClient])
 
   const [stopping, setStopping] = useState(false)
   const stopRenders = useCallback(async () => {
@@ -603,10 +666,13 @@ export default function ClipEditor() {
         <aside className="flex max-h-56 shrink-0 flex-col border-b border-zinc-200 lg:max-h-none lg:w-72 lg:border-b-0 lg:border-r">
           <div className="flex items-center justify-between px-4 pb-2 pt-3.5">
             <span className="text-xs font-medium text-zinc-500">{clips.length} clips</span>
-            {scope === 'selected' && (
+            {scope !== 'selected' ? (
+              <button className="action-button-ghost btn-sm !px-2 !py-1" onClick={() => setScope('selected')}>Sélectionner</button>
+            ) : (
               <div className="flex gap-1">
                 <button className="action-button-ghost btn-sm !px-2 !py-1" onClick={() => setSelection(new Set(clips.map((c) => c.id)))}>Tous</button>
                 <button className="action-button-ghost btn-sm !px-2 !py-1" onClick={() => setSelection(new Set())}>Aucun</button>
+                <button className="action-button-ghost btn-sm !px-2 !py-1" onClick={() => setScope('all')}>Terminer</button>
               </div>
             )}
           </div>
@@ -621,6 +687,7 @@ export default function ClipEditor() {
                 selected={selection.has(clip.id)}
                 onSelect={selectClip}
                 showVideo={isLot}
+                onDelete={(id) => deleteClips([id])}
                 onToggle={(id) =>
                   setSelection((s) => {
                     const next = new Set(s)
@@ -631,6 +698,13 @@ export default function ClipEditor() {
               />
             ))}
           </ul>
+          {scope === 'selected' && selection.size > 0 && (
+            <div className="border-t border-zinc-100 px-3 py-2.5">
+              <button type="button" className="action-button-secondary btn-sm w-full !text-rose-600 hover:!bg-rose-50" onClick={() => deleteClips([...selection])} disabled={deleting.size > 0}>
+                <Trash2 size={13} /> Supprimer la sélection ({selection.size})
+              </button>
+            </div>
+          )}
           <div className="hidden border-t border-zinc-100 px-4 py-2.5 text-[11px] text-zinc-400 lg:block">
             <span className="kbd">J</span> <span className="kbd">K</span> naviguer · <span className="kbd">Espace</span> lecture
           </div>
@@ -746,6 +820,10 @@ export default function ClipEditor() {
               />
             )}
 
+            <OriginalSoundSection extras={settings.extras} onExtras={updateExtras} clipId={activeClip?.id} clipIds={clipIds} vocals={vocalsQuery.data} notify={notify} />
+
+            <MusicSection extras={settings.extras} onExtras={updateExtras} clipDuration={win.duration / (Number(settings.speed_factor) || 1)} notify={notify} />
+
             <Section title="Sous-titres" enabled={settings.captions_enabled} onToggle={(v) => update({ captions_enabled: v })}>
               {activeClip?.metadata?.whole_video && !(activeClip.segments || []).length && (
                 <p className="rounded-md bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800">
@@ -824,10 +902,6 @@ export default function ClipEditor() {
               clipDuration={win.duration / (Number(settings.speed_factor) || 1)}
               notify={notify}
             />
-
-            <VoiceOnlySection extras={settings.extras} onExtras={updateExtras} clipId={activeClip?.id} vocals={vocalsQuery.data} notify={notify} />
-
-            <MusicSection extras={settings.extras} onExtras={updateExtras} notify={notify} />
 
             <EffectsSection extras={settings.extras} onExtras={updateExtras} />
           </div>

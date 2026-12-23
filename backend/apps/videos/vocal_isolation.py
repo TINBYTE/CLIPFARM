@@ -15,7 +15,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from django.conf import settings
+from .storage import media_url, models_dir, vocals_cache
 
 logger = logging.getLogger(__name__)
 
@@ -26,17 +26,13 @@ CACHE_DAYS = 14
 
 # Une séparation à la fois : chacune utilise déjà tout le processeur.
 _lock = threading.Lock()
-_jobs = {}  # fichier cache -> {'status': 'processing' | 'error', 'error': str}
+_jobs = {}  # fichier cache -> {'status': 'queued' | 'processing' | 'error', 'error': str}
 _jobs_lock = threading.Lock()
-
-
-def _cache_dir() -> Path:
-    return Path(settings.MEDIA_ROOT) / 'cache' / 'vocals'
 
 
 def ensure_model() -> Path:
     """Chemin du modèle (67 Mo), téléchargé au premier usage."""
-    path = Path(settings.BASE_DIR) / 'models' / 'vocal-separation' / MODEL_NAME
+    path = models_dir() / 'vocal-separation' / MODEL_NAME
     if path.exists():
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,12 +58,12 @@ def cache_path(source, start=None, duration=None) -> Path:
     stat = source.stat()
     window = '/'.join('' if v is None else f'{float(v):.3f}' for v in (start, duration))
     key = f'{source.resolve()}|{stat.st_size}|{stat.st_mtime_ns}|{window}|{MODEL_NAME}'
-    return _cache_dir() / f'{hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]}.flac'
+    return vocals_cache() / f'{hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]}.flac'
 
 
 def _clean_cache():
     limit = time.time() - CACHE_DAYS * 86400
-    for old in _cache_dir().glob('*.flac'):
+    for old in vocals_cache().glob('*.flac'):
         try:
             if old.stat().st_mtime < limit:
                 old.unlink()
@@ -132,11 +128,10 @@ def clip_window(clip):
 
 
 def preview_state(window) -> dict:
-    """{status: idle | processing | ready | error, url?, error?}"""
+    """{status: idle | queued | processing | ready | error, url?, error?}"""
     target = cache_path(*window)
     if target.exists():
-        rel = target.relative_to(Path(settings.MEDIA_ROOT)).as_posix()
-        return {'status': 'ready', 'url': f'{settings.MEDIA_URL}{rel}'}
+        return {'status': 'ready', 'url': media_url(target)}
     with _jobs_lock:
         return dict(_jobs.get(target.name) or {'status': 'idle'})
 

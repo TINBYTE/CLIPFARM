@@ -22,16 +22,17 @@ import {
   Clapperboard,
   SlidersHorizontal,
 } from 'lucide-react'
-import { cancelVideoProcess, deleteVideo, fetchMoments, fetchVideo, fetchVideoClips, fetchVideoStatus, mediaUrl, runVideoStep } from '../api/videos'
+import { mediaUrl } from '../api/media'
+import { cancelVideoProcess, deleteVideo, fetchMoments, fetchVideo, fetchVideoClips, fetchVideoStatus, runVideoStep } from '../api/videos'
 import { createWholeClip, deleteClip, regenerateClipMetadata } from '../api/clips'
-import ClipCard from '../components/ClipCard'
-import { ClipBulkActions, SelectionBar, useSelection } from '../components/Selection'
-import StatusBadge from '../components/StatusBadge'
-import TranscriptionPanel from '../components/TranscriptionPanel'
-import MomentPicker from '../components/MomentPicker'
-import TranscriptViewer from '../components/TranscriptViewer'
-import VideoThumb from '../components/VideoThumb'
-import { EmptyState, ErrorState, ProgressBar, Spinner, formatDuration, isRunning, useToast } from '../components/ui'
+import ClipCard from '../components/clips/ClipCard'
+import { ClipBulkActions, SelectionBar, useSelection } from '../components/common/Selection'
+import StatusBadge from '../components/common/StatusBadge'
+import TranscriptionPanel from '../components/transcript/TranscriptionPanel'
+import MomentPicker from '../components/videos/MomentPicker'
+import TranscriptViewer from '../components/transcript/TranscriptViewer'
+import VideoThumb from '../components/videos/VideoThumb'
+import { EmptyState, ErrorState, ProgressBar, Spinner, formatDuration, isRunning, useToast } from '../components/common/ui'
 import { cn } from '../lib/utils'
 
 const STEP_LABELS = {
@@ -205,13 +206,17 @@ export default function VideoDetail() {
     },
   })
 
+  // Retour au dossier de la vidéo, pas à la racine de la bibliothèque.
+  const backTo = video?.folder ? `/videos?folder=${video.folder}` : '/videos'
+
   const deleteMutation = useMutation({
     mutationFn: () => deleteVideo(id),
     onSuccess: async () => {
       notify('Vidéo supprimée.', 'success')
       await queryClient.invalidateQueries({ queryKey: ['videos'] })
-      navigate('/videos')
+      navigate(backTo)
     },
+    onError: (error) => notify(error.response?.data?.error || 'Suppression impossible.', 'error'),
   })
 
   // Vidéo déjà verticale (TikTok, Reels, Shorts, Snap…) : un seul clip = la vidéo
@@ -231,6 +236,7 @@ export default function VideoDetail() {
       notify('Clip supprimé.', 'success')
       refreshAll()
     },
+    onError: (error) => notify(error.response?.data?.error || 'Suppression impossible.', 'error'),
   })
 
   const playMoment = (moment) => seekSource(moment.start_time)
@@ -296,8 +302,8 @@ export default function VideoDetail() {
 
   return (
     <div className="space-y-6">
-      <Link to="/videos" className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900">
-        <ArrowLeft size={13} /> Vidéos
+      <Link to={backTo} className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900">
+        <ArrowLeft size={13} /> {video?.folder_path || 'Vidéos brutes'}
       </Link>
 
       {/* En-tête */}

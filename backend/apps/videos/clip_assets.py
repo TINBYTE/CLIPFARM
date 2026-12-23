@@ -11,6 +11,8 @@ from pathlib import Path
 
 from django.conf import settings
 
+from .storage import assets_root, media_root
+
 ASSET_KINDS = {
     'music': {'.mp3', '.m4a', '.aac', '.wav', '.ogg', '.flac'},
     'images': {'.png', '.jpg', '.jpeg', '.webp', '.gif'},
@@ -38,10 +40,6 @@ TEXT_KEYS = ('text', 'font_size', 'color', 'bg_color') + STYLE_KEYS
 TITLE_STYLE_KEYS = STYLE_KEYS + ('start', 'end')
 
 
-def assets_root() -> Path:
-    return Path(settings.MEDIA_ROOT) / 'assets'
-
-
 def _safe_name(name: str) -> str:
     stem = re.sub(r'[^\w\-]+', '-', Path(name).stem, flags=re.UNICODE).strip('-')[:60] or 'fichier'
     return f'{stem}-{uuid.uuid4().hex[:6]}{Path(name).suffix.lower()}'
@@ -66,7 +64,7 @@ def save_asset(kind: str, upload) -> dict:
 
 
 def describe_asset(kind: str, path: Path) -> dict:
-    rel = path.relative_to(Path(settings.MEDIA_ROOT)).as_posix()
+    rel = path.relative_to(media_root()).as_posix()
     name = re.sub(r'-[0-9a-f]{6}$', '', path.stem)
     return {'kind': kind, 'name': name, 'path': rel, 'url': f'{settings.MEDIA_URL}{rel}', 'size': path.stat().st_size}
 
@@ -84,7 +82,7 @@ def resolve_asset(rel_path) -> Path | None:
     if not rel_path:
         return None
     root = assets_root().resolve()
-    candidate = (Path(settings.MEDIA_ROOT) / str(rel_path)).resolve()
+    candidate = (media_root() / str(rel_path)).resolve()
     try:
         candidate.relative_to(root)
     except ValueError:
@@ -157,8 +155,10 @@ def render_settings(extras: dict) -> tuple[dict, str | None, float | None]:
     result['zoom'] = effects.get('zoom') or {}
     result['fade'] = {'enabled': bool(effects.get('fade'))}
     result['loudnorm'] = bool(effects.get('loudnorm'))
-    result['voice_volume'] = effects.get('voice_volume', 1)
-    result['remove_music'] = bool(effects.get('remove_music'))  # voix seule (vocal_isolation.py)
+    # Son d'origine : gardé, voix seule (vocal_isolation.py) ou coupé entièrement.
+    mute_original = bool(effects.get('mute_original'))
+    result['voice_volume'] = 0 if mute_original else effects.get('voice_volume', 1)
+    result['remove_music'] = bool(effects.get('remove_music')) and not mute_original
 
     music = extras.get('music') or {}
     music_path, music_volume = None, None

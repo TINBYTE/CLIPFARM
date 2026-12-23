@@ -61,6 +61,7 @@ function packOverlays(overlays, total, globalSpeed) {
 
 export default function Timeline({
   items,
+  missingPaths,
   layout,
   time,
   project,
@@ -587,6 +588,7 @@ export default function Timeline({
                   <ClipBlock
                     key={item.id}
                     item={item}
+                    missing={missingPaths?.has(item.path)}
                     index={i}
                     left={left}
                     width={width}

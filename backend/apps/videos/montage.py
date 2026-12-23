@@ -33,6 +33,8 @@ from django.conf import settings
 from django.db import close_old_connections
 from django.utils import timezone
 
+from .storage import media_root, montages_root, relative, stories_root
+
 logger = logging.getLogger(__name__)
 
 FPS = 30
@@ -74,10 +76,6 @@ class MontageCancelled(Exception):
 
 
 # --------------------------------------------------------------------------- outils
-
-def montages_root() -> Path:
-    return Path(settings.MEDIA_ROOT) / 'montages'
-
 
 def _ffmpeg() -> str:
     from .tasks import resolve_ffmpeg_binary
@@ -179,7 +177,7 @@ def resolve_media(rel_path) -> Path | None:
     """Chemin relatif à MEDIA_ROOT -> fichier vidéo / image existant sous MEDIA_ROOT (sinon None)."""
     if not rel_path:
         return None
-    root = Path(settings.MEDIA_ROOT).resolve()
+    root = media_root().resolve()
     candidate = (root / str(rel_path)).resolve()
     try:
         candidate.relative_to(root)
@@ -190,10 +188,24 @@ def resolve_media(rel_path) -> Path | None:
     return candidate
 
 
+def missing_media(timeline) -> list[dict]:
+    """[{path, name}] : médias de la timeline absents du disque, une fois chacun."""
+    missing = {}
+    for item in timeline or []:
+        if not resolve_media(item.get('path')):
+            missing.setdefault(item.get('path'), item.get('name') or str(item.get('path') or '').rsplit('/', 1)[-1])
+    return [{'path': path, 'name': name} for path, name in missing.items()]
+
+
+def missing_message(missing) -> str:
+    names = ', '.join(m['name'] for m in missing[:3]) + ('…' if len(missing) > 3 else '')
+    return f"{len(missing)} média(s) introuvable(s) sur le disque : {names}. Retire-les ou remplace-les avant le rendu."
+
+
 # --------------------------------------------------------------------------- bibliothèque
 
 def _entry(path: Path, name: str, group: str, extra=None) -> dict:
-    root = Path(settings.MEDIA_ROOT).resolve()
+    root = media_root().resolve()
     rel = path.resolve().relative_to(root).as_posix()
     is_image = path.suffix.lower() in IMAGE_EXT
     return {
@@ -212,7 +224,7 @@ def _under_media(path) -> Path | None:
         return None
     try:
         resolved = Path(path).resolve()
-        resolved.relative_to(Path(settings.MEDIA_ROOT).resolve())
+        resolved.relative_to(media_root().resolve())
     except (ValueError, OSError):
         return None
     return resolved if resolved.is_file() else None
@@ -240,7 +252,7 @@ def library(kind: str) -> list[dict]:
                     'duration': (clip.metadata or {}).get('duration'), 'clip_id': clip.pk,
                 }))
     elif kind == 'stories':
-        root = Path(settings.MEDIA_ROOT) / 'stories'
+        root = stories_root()
         if root.exists():
             for path in sorted(root.glob('*/*/*'), reverse=True):
                 if path.suffix.lower() in VIDEO_EXT | IMAGE_EXT:
@@ -257,7 +269,7 @@ def library(kind: str) -> list[dict]:
     missing = [i for i in items if i['kind'] == 'video' and not _num(i.get('duration'), 0)]
     if missing:
         with ThreadPoolExecutor(max_workers=8) as pool:
-            infos = list(pool.map(lambda i: probe(Path(settings.MEDIA_ROOT) / i['path']), missing))
+            infos = list(pool.map(lambda i: probe(media_root() / i['path']), missing))
         for item, info in zip(missing, infos):
             item['duration'] = info.get('duration')
     return items
@@ -266,7 +278,11 @@ def library(kind: str) -> list[dict]:
 # --------------------------------------------------------------------------- timeline
 
 def clean_timeline(items) -> list[dict]:
-    """Valide la timeline reçue du navigateur (chemins sous MEDIA_ROOT, nombres bornés)."""
+    """Valide la timeline reçue du navigateur (chemins sous MEDIA_ROOT).
+
+    Un média absent du disque est accepté : sinon un montage incomplet ne pourrait plus être
+    enregistré, donc plus réparé. Il est signalé (missing_media) et bloque le rendu.
+    """
     if not isinstance(items, list):
         raise ValueError('Timeline invalide.')
     if len(items) > MAX_ITEMS:
@@ -275,7 +291,8 @@ def clean_timeline(items) -> list[dict]:
     for raw in items:
         if not isinstance(raw, dict):
             continue
-        if not resolve_media(raw.get('path')):
+        path = str(raw.get('path') or '')
+        if Path(path).suffix.lower() not in VIDEO_EXT | IMAGE_EXT or relative(media_root() / path) is None:
             raise ValueError(f"Média introuvable : {raw.get('name') or raw.get('path')}")
         result.append(raw)
     return result
@@ -655,9 +672,12 @@ def render(montage_id: int):
     from . import tasks
 
     montage = Montage.objects.get(pk=montage_id)
-    timeline = [i for i in (montage.timeline or []) if resolve_media(i.get('path'))]
+    timeline = montage.timeline or []
     if not timeline:
-        raise ValueError('La timeline est vide (ou ses médias ont été supprimés).')
+        raise ValueError('La timeline est vide.')
+    missing = missing_media(timeline)
+    if missing:  # jamais de vidéo incomplète sans prévenir
+        raise ValueError(missing_message(missing))
     project = montage.settings or {}
     size, default_fit = output_size(project, timeline)
     bar_color = project.get('bar_color') or '#000000'

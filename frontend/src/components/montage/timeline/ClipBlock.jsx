@@ -1,6 +1,6 @@
 import React, { memo, useMemo } from 'react'
-import { Film, Image as ImageIcon, Repeat, Rewind, Snowflake, Type, VolumeX } from 'lucide-react'
-import { mediaUrl } from '../../../api/videos'
+import { AlertTriangle, Film, Image as ImageIcon, Repeat, Rewind, Snowflake, Type, VolumeX } from 'lucide-react'
+import { mediaUrl } from '../../../api/media'
 import { cn } from '../../../lib/utils'
 import { COLOR_FILTERS, filterCss, itemWindow } from '../../../lib/montage'
 import { useFilmstrip } from './thumbs'
@@ -14,7 +14,7 @@ function tileCount(width) {
   return 6
 }
 
-function ClipBlock({ item, index, left, width, duration, selected, inView, onSelectClip, onTrimStart, onDragStartClip }) {
+function ClipBlock({ item, missing, index, left, width, duration, selected, inView, onSelectClip, onTrimStart, onDragStartClip }) {
   const isImage = item.kind === 'image'
   const [srcStart, srcLength] = itemWindow(item)
   const n = tileCount(width)
@@ -42,7 +42,7 @@ function ClipBlock({ item, index, left, width, duration, selected, inView, onSel
         selected ? 'z-[2] border-sky-300 ring-2 ring-sky-500' : 'z-[1] border-zinc-900/50 hover:border-zinc-400'
       )}
       style={{ left, width: Math.max(12, width - 2) }}
-      title={`${item.name} · ${duration.toFixed(1)} s`}
+      title={missing ? `${item.name} · fichier introuvable sur le disque` : `${item.name} · ${duration.toFixed(1)} s`}
     >
       {/* Pellicule */}
       <div className="pointer-events-none absolute inset-0 flex" style={{ filter }}>
@@ -61,9 +61,11 @@ function ClipBlock({ item, index, left, width, duration, selected, inView, onSel
           ))
         )}
       </div>
+      {missing && <div className="pointer-events-none absolute inset-0 bg-rose-700/70" />}
       {/* Infos */}
       <div className="pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/75 via-black/40 to-transparent px-2 pb-2 pt-0.5">
         <div className="flex items-center gap-1 text-[10px] text-white/80">
+          {missing && <AlertTriangle size={10} className="shrink-0" />}
           {isImage ? <ImageIcon size={10} className="shrink-0" /> : <Film size={10} className="shrink-0" />}
           <span className="tabular-nums">{duration.toFixed(1)} s</span>
           {speed !== 1 && !isImage && <span className="rounded bg-amber-400 px-0.5 text-[9px] font-semibold text-black">{speed}×</span>}

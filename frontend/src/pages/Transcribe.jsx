@@ -12,8 +12,8 @@ import {
   updateTranscription,
   uploadTranscription,
 } from '../api/transcriptions'
-import { EmptyState, Modal, PageHeader, ProgressBar, formatDate, formatDuration, useToast } from '../components/ui'
-import { BulkButton, SelectBox, SelectToggle, SelectionBar, useSelection } from '../components/Selection'
+import { EmptyState, Modal, PageHeader, ProgressBar, formatDate, formatDuration, useToast } from '../components/common/ui'
+import { BulkButton, SelectBox, SelectToggle, SelectionBar, useSelection } from '../components/common/Selection'
 import { cn } from '../lib/utils'
 
 const LANGUAGES = [

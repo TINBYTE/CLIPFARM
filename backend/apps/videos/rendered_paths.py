@@ -14,13 +14,9 @@ import re
 import unicodedata
 from pathlib import Path
 
-from django.conf import settings
+from .storage import rendered_root, video_key
 
 _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
-
-
-def rendered_root() -> Path:
-    return Path(settings.MEDIA_ROOT) / 'videos' / 'rendered'
 
 
 def _safe(part: str) -> str:
@@ -29,7 +25,7 @@ def _safe(part: str) -> str:
 
 
 def _video_key(video) -> str:
-    return _safe(video.video_id or str(video.pk))
+    return _safe(video_key(video))
 
 
 def rendered_dir(video) -> Path:
@@ -105,6 +101,8 @@ def cleanup_empty_dirs(directory: Path) -> None:
 
 def relocate_rendered(clips) -> int:
     """Range les fichiers rendus de ces clips à leur emplacement attendu. Renvoie le nombre déplacé."""
+    from .media_refs import media_moved
+
     moved = 0
     for clip in clips:
         if clip.status == 'rendering' or not clip.file_path or not is_rendered_file(clip.file_path):
@@ -121,6 +119,7 @@ def relocate_rendered(clips) -> int:
         current.replace(target)
         clip.file_path = str(target)
         clip.save(update_fields=['file_path'])
+        media_moved(current, target)
         cleanup_empty_dirs(current.parent)
         moved += 1
     return moved

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { mediaUrl } from '../../../api/videos'
+import { mediaUrl } from '../../../api/media'
 import { itemWindow } from '../../../lib/montage'
 
 /** Image fixe d'un élément (vignettes de l'inspecteur). width : largeur de la vignette. */

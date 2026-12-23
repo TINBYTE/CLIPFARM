@@ -3,17 +3,17 @@ import { Link, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowLeft, Check, CircleAlert, Clapperboard, Crop, Diamond, Download, Eye, Library, Loader2, Music2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Play, Redo2, SlidersHorizontal, Square, Type, Undo2, X } from 'lucide-react'
 import { fetchMontage, montageDownloadUrl, renderMontage, stopMontage, updateMontage } from '../api/montages'
-import { mediaUrl } from '../api/videos'
-import { ErrorState, Spinner, formatDuration, useToast } from '../components/ui'
+import { mediaUrl } from '../api/media'
+import { ErrorState, Spinner, formatDuration, useToast } from '../components/common/ui'
 import { cn } from '../lib/utils'
 import { ColorRow, Section, Segmented, Slider, Switch } from '../components/editor/controls'
-import { EffectsSection, FormatSection, MusicSection, OverlaysSection, VoiceOnlySection } from '../components/editor/EditorTools'
+import { EffectsSection, FormatSection, MusicSection, OverlaysSection, OriginalSoundSection } from '../components/editor/EditorTools'
 import MontagePreview from '../components/montage/MontagePreview'
 import Timeline from '../components/montage/Timeline'
 import LibraryPanel from '../components/montage/LibraryPanel'
 import { ClipInspector, TransitionInspector } from '../components/montage/Inspector'
 import { TRANSITIONS, indexAt, itemDuration, layoutTimeline, makeItem, newId, normalizeItem, normalizeProject, sourceTime } from '../lib/montage'
-import { titleLines as wrapTitleLines } from '../components/ClipPreview'
+import { titleLines as wrapTitleLines } from '../components/clips/ClipPreview'
 import TextStyleControls, { TimingControls } from '../components/editor/TextStyleControls'
 import { outputSize } from '../components/editor/EditorTools'
 import ResizeHandle from '../components/montage/layout/ResizeHandle'
@@ -135,6 +135,10 @@ export default function MontageEditor() {
     return map
   }, [timeline])
 
+  // Médias effacés du disque : signalés par le serveur à l'ouverture et à chaque enregistrement.
+  const missingPaths = useMemo(() => new Set((server?.missing || []).map((m) => m.path)), [server?.missing])
+  const missingItems = useMemo(() => timeline.filter((i) => missingPaths.has(i.path)), [timeline, missingPaths])
+
   /* ---------------------------------------------------------------- Sauvegarde automatique */
   const latest = useRef(null)
   latest.current = doc
@@ -143,14 +147,15 @@ export default function MontageEditor() {
     if (!latest.current) return
     setSaveState('saving')
     try {
-      await updateMontage(id, { timeline: latest.current.timeline, settings: latest.current.project })
+      const { missing } = await updateMontage(id, { timeline: latest.current.timeline, settings: latest.current.project })
+      queryClient.setQueryData(['montage', id], (old) => (old ? { ...old, missing } : old))
       setSaveState('saved')
     } catch (err) {
       setSaveState('error')
       notify(err.response?.data?.error || 'Enregistrement impossible.', 'error')
       throw err
     }
-  }, [id, notify])
+  }, [id, notify, queryClient])
   useEffect(() => {
     if (!doc) return undefined
     if (firstDoc.current) {
@@ -205,6 +210,13 @@ export default function MontageEditor() {
     },
     [timeline, setTimeline]
   )
+
+  const removeMissing = () => {
+    const rest = timeline.filter((i) => !missingPaths.has(i.path))
+    setTimeline(() => rest)
+    if (!rest.some((i) => i.id === selectedId)) setSelectedId(rest[0]?.id || null)
+    setSelectedTransition(null)
+  }
 
   const duplicateItem = useCallback(
     (itemId) => {
@@ -489,8 +501,8 @@ export default function MontageEditor() {
             <a className="action-button-secondary btn-sm" href={montageDownloadUrl(id)} download title="Télécharger le dernier rendu">
               <Download size={14} /> <span className="hidden xl:inline">Télécharger</span>
             </a>
-            <Link className="action-button-secondary btn-sm" to="/clips?view=montages" title="Voir tous les montages rendus dans Clips">
-              <Clapperboard size={14} /> <span className="hidden xl:inline">Dans Clips</span>
+            <Link className="action-button-secondary btn-sm" to="/montage?view=rendus" title="Voir tous les montages rendus">
+              <Clapperboard size={14} /> <span className="hidden xl:inline">Tous les rendus</span>
             </Link>
           </div>
         )}
@@ -520,6 +532,18 @@ export default function MontageEditor() {
       {status === 'error' && server?.message && (
         <div className="flex shrink-0 items-start gap-2 border-b border-rose-100 bg-rose-50 px-4 py-2 text-xs text-rose-700">
           <AlertTriangle size={13} className="mt-0.5 shrink-0" /> <span className="min-w-0 flex-1 break-words">{server.message}</span>
+        </div>
+      )}
+
+      {missingItems.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900" role="alert">
+          <AlertTriangle size={13} className="shrink-0" />
+          <span className="min-w-0 flex-1 break-words" title={missingItems.map((i) => i.name).join('\n')}>
+            {missingItems.length} élément{missingItems.length > 1 ? 's' : ''} de la timeline introuvable{missingItems.length > 1 ? 's' : ''} sur le disque (en rouge). Remplace-les ou retire-les pour pouvoir rendre le montage.
+          </span>
+          <button className="action-button-secondary btn-sm" onClick={removeMissing}>
+            Retirer du montage
+          </button>
         </div>
       )}
 
@@ -567,6 +591,7 @@ export default function MontageEditor() {
           <div className="h-[220px] min-w-0 shrink-0 lg:h-[var(--tl-h)]" style={{ '--tl-h': `${timelineHeight}px` }}>
             <Timeline
               items={timeline}
+              missingPaths={missingPaths}
               layout={layout}
               time={playhead}
               project={project}
@@ -701,8 +726,8 @@ export default function MontageEditor() {
 
             {tab === 'audio' && (
               <>
-                <VoiceOnlySection extras={project.extras} onExtras={updateExtras} notify={notify} />
-                <MusicSection extras={project.extras} onExtras={updateExtras} notify={notify} />
+                <OriginalSoundSection extras={project.extras} onExtras={updateExtras} notify={notify} />
+                <MusicSection extras={project.extras} onExtras={updateExtras} clipDuration={finalDuration} notify={notify} />
                 <EffectsSection extras={project.extras} onExtras={updateExtras} />
               </>
             )}

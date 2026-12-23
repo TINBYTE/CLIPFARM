@@ -9,9 +9,8 @@ tournent dans des processus différents.
 import logging
 import subprocess
 import time
-from pathlib import Path
 
-from django.conf import settings
+from .storage import render_stop_file
 
 logger = logging.getLogger(__name__)
 
@@ -20,13 +19,9 @@ class RenderCancelled(Exception):
     """Le rendu a été arrêté à la demande de l'utilisateur."""
 
 
-def _stop_file() -> Path:
-    return Path(settings.MEDIA_ROOT) / '.render_stop'
-
-
 def last_stop_time() -> float:
     try:
-        return float(_stop_file().read_text(encoding='utf-8').strip() or 0)
+        return float(render_stop_file().read_text(encoding='utf-8').strip() or 0)
     except (OSError, ValueError):
         return 0.0
 
@@ -41,7 +36,7 @@ def request_stop() -> int:
     from .models import Clip
     from .rendered_paths import is_rendered_file
 
-    path = _stop_file()
+    path = render_stop_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(repr(time.time()), encoding='utf-8')
 

@@ -4,10 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Film, Link2, Loader2 } from 'lucide-react'
 import client from '../api/client'
 import { createVideo, fetchVideos } from '../api/videos'
-import StatusBadge from '../components/StatusBadge'
-import VideoThumb from '../components/VideoThumb'
-import AlreadyDownloadedModal, { alreadyDownloadedInfo } from '../components/AlreadyDownloadedModal'
-import { EmptyState, ErrorState, PageHeader, formatDate, isRunning, useToast } from '../components/ui'
+import StatusBadge from '../components/common/StatusBadge'
+import VideoThumb from '../components/videos/VideoThumb'
+import AlreadyDownloadedModal, { alreadyDownloadedInfo } from '../components/videos/AlreadyDownloadedModal'
+import { EmptyState, ErrorState, PageHeader, formatDate, isRunning, useToast } from '../components/common/ui'
 
 const STATS = [
   { key: 'total_videos', label: 'Vidéos' },

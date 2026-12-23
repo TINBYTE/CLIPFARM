@@ -22,10 +22,10 @@ import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
-from django.conf import settings
 from django.utils import timezone
 
 from .instagram_sync import _gallery_dl_command, _is_error_line, _sync_error_message, cookies_path, cookies_status
+from .storage import media_root, stories_archive, stories_root
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +39,6 @@ _ids = itertools.count(1)
 _lock = threading.Lock()
 _queue: 'queue.Queue[int]' = queue.Queue()
 _worker = None
-
-
-def stories_root() -> Path:
-    return Path(settings.MEDIA_ROOT) / 'stories'
 
 
 def parse_stories_username(value: str) -> str:
@@ -131,9 +127,9 @@ def _download(job_id):
     day = timezone.localdate().isoformat()  # AAAA-MM-JJ
     target = stories_root() / day / username
     target.mkdir(parents=True, exist_ok=True)
-    archive = Path(settings.MEDIA_ROOT) / 'sources' / 'stories-archive.sqlite3'
+    archive = stories_archive()
     archive.parent.mkdir(parents=True, exist_ok=True)
-    relative = target.relative_to(Path(settings.MEDIA_ROOT)).as_posix()
+    relative = target.relative_to(media_root()).as_posix()
     _update(job_id, status='downloading', message='Recherche des stories…', folder=relative)
 
     cmd = _gallery_dl_command() + [

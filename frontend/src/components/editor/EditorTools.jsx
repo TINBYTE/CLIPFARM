@@ -13,14 +13,17 @@ import {
   Scissors,
   Smile,
   Sparkles,
+  Square,
   Trash2,
   Type,
   Upload,
+  Volume2,
 } from 'lucide-react'
-import { fetchAssets, startClipVocals, updateClipWindow, uploadAsset } from '../../api/clips'
-import { mediaUrl } from '../../api/videos'
+import { clipVocalsBulk, fetchAssets, startClipVocals, updateClipWindow, uploadAsset } from '../../api/clips'
+import { mediaUrl } from '../../api/media'
 import { cn } from '../../lib/utils'
 import { ColorRow, Section, Segmented, SecondsInput, Slider, Toggle, formatSeconds } from './controls'
+import MusicPartPicker from './MusicPartPicker'
 import TextStyleControls, { TimingControls } from './TextStyleControls'
 
 /** Texte libre avec un fond visible (sinon : contour noir par défaut). */
@@ -60,6 +63,7 @@ export const DEFAULT_EXTRAS = {
     loudnorm: true,
     voice_volume: 1,
     remove_music: false,
+    mute_original: false,
   },
 }
 
@@ -295,12 +299,73 @@ function AssetPicker({ kind, selectedPath, onPick, notify }) {
   )
 }
 
-/* ------------------------------------------------------------------ Voix seule */
+/* ------------------------------------------------------------------ Son d'origine */
 
-/** Retire la musique d'origine. clipId / vocals absents (montage) : pas d'aperçu, appliqué au rendu. */
-export function VoiceOnlySection({ extras, onExtras, clipId, vocals, notify }) {
+/** « Voix seule » pour tous les clips de l'éditeur : lance le calcul en arrière-plan et le suit. */
+function VoiceOnlyAll({ clipIds, clipId, onEnable, notify }) {
   const queryClient = useQueryClient()
-  const enabled = Boolean(extras.effects.remove_music)
+  const key = ['clip-vocals-bulk', clipIds.join(',')]
+  const { data: state } = useQuery({
+    queryKey: key,
+    queryFn: () => clipVocalsBulk('status', clipIds),
+    refetchInterval: (query) => (query.state.data?.pending ? 3000 : false),
+  })
+  // Un clip de plus est prêt : l'aperçu du clip affiché l'est peut-être aussi.
+  const ready = state?.ready
+  useEffect(() => {
+    queryClient.invalidateQueries({ queryKey: ['clip-vocals'] })
+  }, [ready, queryClient])
+  const run = useMutation({
+    // Le clip affiché passe en premier : son aperçu est prêt tout de suite.
+    mutationFn: (action) => clipVocalsBulk(action, [clipId, ...clipIds.filter((id) => id !== clipId)]),
+    onSuccess: (data, action) => {
+      queryClient.setQueryData(key, data)
+      queryClient.invalidateQueries({ queryKey: ['clip-vocals'] })
+      if (action === 'start') onEnable()
+    },
+    onError: (error) => notify?.(error.response?.data?.error || 'Action impossible.', 'error'),
+  })
+  const total = clipIds.length
+  const pending = state?.pending || 0
+  const done = Boolean(state) && state.ready === total
+  return (
+    <div className="space-y-2">
+      {pending > 0 ? (
+        <button type="button" className="action-button-secondary btn-sm w-full" onClick={() => run.mutate('stop')} disabled={run.isPending}>
+          {run.isPending ? <Loader2 size={13} className="animate-spin" /> : <Square size={11} fill="currentColor" />}
+          Arrêter la séparation
+        </button>
+      ) : (
+        <button type="button" className="action-button-secondary btn-sm w-full" onClick={() => run.mutate('start')} disabled={run.isPending || !state}>
+          {run.isPending ? <Loader2 size={13} className="animate-spin" /> : <Mic size={13} className="shrink-0" />}
+          Enlever la musique des {total} clips
+        </button>
+      )}
+      {state && (pending > 0 || state.ready > 0) && (
+        <div className="h-1 overflow-hidden rounded-full bg-zinc-100">
+          <div className="h-full bg-emerald-500 transition-all" style={{ width: `${(100 * state.ready) / Math.max(1, total)}%` }} />
+        </div>
+      )}
+      {state && (pending > 0 || state.ready > 0) && (
+        <p className="text-[11px] text-zinc-500">
+          {done ? 'Voix prête pour tous les clips. Il reste à lancer le rendu.' : `${state.ready}/${total} prêt${state.ready > 1 ? 's' : ''}${pending ? ' · calcul en cours, tu peux continuer à éditer' : ''}`}
+        </p>
+      )}
+      {state?.errors > 0 && <p className="text-[11px] text-red-600">{state.errors} clip(s) en échec : {state.error}</p>}
+      {state?.unavailable > 0 && <p className="text-[11px] text-amber-700">{state.unavailable} clip(s) sans vidéo d’origine : traités au rendu, sans aperçu.</p>}
+    </div>
+  )
+}
+
+/**
+ * Son de la vidéo : gardé, voix seule, ou coupé pour ne laisser que la musique ajoutée.
+ * clipId / vocals absents (montage) : pas d'aperçu de la voix seule, appliquée au rendu.
+ */
+export function OriginalSoundSection({ extras, onExtras, clipId, clipIds = [], vocals, notify }) {
+  const queryClient = useQueryClient()
+  const { remove_music: voiceOnly, mute_original: muted } = extras.effects
+  const mode = muted ? 'mute' : voiceOnly ? 'voice' : 'keep'
+  const setMode = (value) => onExtras({ ...extras, effects: { ...extras.effects, remove_music: value === 'voice', mute_original: value === 'mute' } })
   const prepare = useMutation({
     mutationFn: () => startClipVocals(clipId),
     onSuccess: (data) => queryClient.setQueryData(['clip-vocals', clipId], data),
@@ -309,17 +374,38 @@ export function VoiceOnlySection({ extras, onExtras, clipId, vocals, notify }) {
   const status = vocals?.status
   const busy = prepare.isPending || status === 'processing'
   return (
-    <Section title="Voix seule (sans musique)" icon={Mic} enabled={enabled} defaultOpen={enabled} onToggle={(v) => onExtras({ ...extras, effects: { ...extras.effects, remove_music: v } })}>
-      <p className="text-[11px] text-zinc-500">
-        La musique et les bruits de fond d’origine sont retirés au rendu, seule la voix reste. Ajoute ensuite ta musique dans « Musique de fond ». Compte environ 2 minutes de calcul par minute de vidéo, une seule fois par extrait.
-      </p>
-      {clipId && status === 'ready' && <p className="text-[11px] font-medium text-emerald-700">Voix prête : active le son de l’aperçu pour l’écouter.</p>}
-      {clipId && status === 'error' && <p className="text-[11px] text-red-600">{vocals.error}</p>}
-      {clipId && status && !['ready', 'unavailable'].includes(status) && (
-        <button type="button" className="action-button-secondary btn-sm w-full" onClick={() => prepare.mutate()} disabled={busy}>
-          {busy ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
-          {busy ? 'Séparation de la voix…' : 'Préparer l’aperçu sans musique'}
-        </button>
+    <Section title="Son d’origine de la vidéo" icon={Volume2}>
+      <Segmented
+        label="Son d’origine de la vidéo"
+        value={mode}
+        onChange={setMode}
+        options={[
+          { value: 'keep', label: 'Garder', title: 'La vidéo garde son son' },
+          { value: 'voice', label: 'Voix seule', title: 'Enlève la musique, garde les paroles' },
+          { value: 'mute', label: 'Tout couper', title: 'Enlève la musique et les paroles' },
+        ]}
+      />
+      {mode === 'mute' && (
+        <p className="text-[11px] text-zinc-500">
+          Tout le son de la vidéo est coupé, paroles comprises, sans attente.{' '}
+          {extras.music.enabled && extras.music.path ? 'Seule ta musique sera entendue.' : 'Choisis ta musique dans « Musique de fond », sinon la vidéo sera muette.'}
+        </p>
+      )}
+      {mode === 'voice' && (
+        <>
+          <p className="text-[11px] text-zinc-500">
+            La musique et les bruits de fond sont enlevés, les paroles restent. Ajoute ensuite ta musique dans « Musique de fond ». Compte environ 2 minutes de calcul par minute de vidéo, une seule fois par extrait.
+          </p>
+          {clipId && status === 'ready' && <p className="text-[11px] font-medium text-emerald-700">Voix prête : active le son de l’aperçu pour l’écouter.</p>}
+          {clipId && status === 'error' && <p className="text-[11px] text-red-600">{vocals.error}</p>}
+          {clipId && status && !['ready', 'unavailable'].includes(status) && (
+            <button type="button" className="action-button-secondary btn-sm w-full" onClick={() => prepare.mutate()} disabled={busy}>
+              {busy ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+              {busy ? 'Séparation de la voix…' : status === 'queued' ? 'En attente · passer ce clip en premier' : 'Préparer l’aperçu de ce clip'}
+            </button>
+          )}
+          {clipId && clipIds.length > 1 && <VoiceOnlyAll clipIds={clipIds} clipId={clipId} onEnable={() => setMode('voice')} notify={notify} />}
+        </>
       )}
     </Section>
   )
@@ -327,21 +413,22 @@ export function VoiceOnlySection({ extras, onExtras, clipId, vocals, notify }) {
 
 /* ------------------------------------------------------------------ Musique */
 
-export function MusicSection({ extras, onExtras, notify }) {
+export function MusicSection({ extras, onExtras, clipDuration, notify }) {
   const music = extras.music
   const set = (patch) => onExtras({ ...extras, music: { ...music, ...patch } })
   return (
     <Section title="Musique de fond" icon={Music2} enabled={music.enabled} onToggle={(v) => set({ enabled: v })} defaultOpen={music.enabled} badge={music.enabled && music.name ? music.name : ''}>
-      <AssetPicker kind="music" selectedPath={music.path} notify={notify} onPick={(a) => set({ path: a.path, name: a.name, url: a.url, enabled: true })} />
+      <AssetPicker kind="music" selectedPath={music.path} notify={notify} onPick={(a) => set({ path: a.path, name: a.name, url: a.url, enabled: true, ...(a.path !== music.path && { start: 0 }) })} />
+      {music.url && <MusicPartPicker key={music.url} url={music.url} start={music.start} clipDuration={clipDuration} onChange={(v) => set({ start: v })} />}
       {!music.path && <p className="text-[11px] text-amber-700">Choisis ou importe une musique.</p>}
       <Slider label="Volume de la musique" value={music.volume} min={0} max={1} step={0.05} onChange={(v) => set({ volume: v })} format={(v) => `${Math.round(v * 100)} %`} />
-      <Slider label="Volume de la voix" value={extras.effects.voice_volume} min={0} max={2} step={0.05} onChange={(v) => onExtras({ ...extras, effects: { ...extras.effects, voice_volume: v } })} format={(v) => `${Math.round(v * 100)} %`} />
-      <Toggle label="Baisser la musique quand on parle" hint="Ducking automatique sur la voix" checked={music.ducking} onChange={(v) => set({ ducking: v })} />
-      <div className="grid grid-cols-3 gap-2 text-[11px] text-zinc-500">
-        <label className="space-y-1">
-          <span>Début musique</span>
-          <SecondsInput value={music.start} onChange={(v) => set({ start: v ?? 0 })} />
-        </label>
+      {!extras.effects.mute_original && (
+        <>
+          <Slider label="Volume de la voix" value={extras.effects.voice_volume} min={0} max={2} step={0.05} onChange={(v) => onExtras({ ...extras, effects: { ...extras.effects, voice_volume: v } })} format={(v) => `${Math.round(v * 100)} %`} />
+          <Toggle label="Baisser la musique quand on parle" hint="Ducking automatique sur la voix" checked={music.ducking} onChange={(v) => set({ ducking: v })} />
+        </>
+      )}
+      <div className="grid grid-cols-2 gap-2 text-[11px] text-zinc-500">
         <label className="space-y-1">
           <span>Fondu entrée</span>
           <SecondsInput value={music.fade_in} onChange={(v) => set({ fade_in: v ?? 0 })} />

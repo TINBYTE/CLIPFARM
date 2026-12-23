@@ -57,3 +57,6 @@ cd frontend && npm run dev
 - Frontend : http://localhost:5173
 - API Django : http://localhost:8000
 - Admin Django : http://localhost:8000/admin
+
+## Organisation du code
+Voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

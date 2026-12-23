@@ -2,22 +2,21 @@ import React, { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, CircleDashed, Folder as FolderIcon, AtSign, KeyRound, Link2, Loader2, Pencil, Plus, RefreshCw, RotateCcw, Square, Trash2, Upload } from 'lucide-react'
+import { fetchFolders } from '../api/folders'
 import {
   sourceBulkAction,
   createSource,
   deleteSource,
-  downloadStories,
-  fetchStoryJobs,
-  fetchFolders,
   fetchInstagramCookies,
   fetchSources,
   syncSource,
   updateSource,
   uploadInstagramCookies,
-} from '../api/videos'
-import { EmptyState, Modal, PageHeader, formatDate, useToast } from '../components/ui'
+} from '../api/sources'
+import { downloadStories, fetchStoryJobs } from '../api/stories'
+import { EmptyState, Modal, PageHeader, formatDate, useToast } from '../components/common/ui'
 import { cn } from '../lib/utils'
-import { BulkButton, SelectToggle, SelectionBar, useSelection } from '../components/Selection'
+import { BulkButton, SelectToggle, SelectionBar, useSelection } from '../components/common/Selection'
 
 const errorText = (error, fallback) => error?.response?.data?.error || fallback
 

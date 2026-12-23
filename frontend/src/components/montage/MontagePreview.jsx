@@ -1,8 +1,9 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { Play } from 'lucide-react'
-import { mediaUrl } from '../../api/videos'
-import { OverlayItem, ProgressBar, TitleOverlay, hexToRgba } from '../ClipPreview'
+import { mediaUrl } from '../../api/media'
+import { OverlayItem, ProgressBar, TitleOverlay, hexToRgba } from '../clips/ClipPreview'
 import { outputSize } from '../editor/EditorTools'
+import { retryAudio } from '../../lib/audioRetry'
 import { REVERSE_MAX_SECONDS, filterCss, indexAt, itemDuration, itemWindow, movingDuration, sourceTime } from '../../lib/montage'
 import { APPROX_TRANSITIONS, transitionStyles } from './preview/transitions'
 import { FPS, loadPrefs, savePrefs } from './preview/timecode'
@@ -492,7 +493,7 @@ const MontagePreview = forwardRef(function MontagePreview(
     playing,
     globalSpeed,
     previewRate: rate,
-    muted,
+    muted: muted || Boolean(extras.effects?.mute_original),
     volume,
     frameW,
     frameH,
@@ -564,7 +565,7 @@ const MontagePreview = forwardRef(function MontagePreview(
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
     >
-      {musicSrc && <audio ref={musicRef} src={musicSrc} loop preload="auto" />}
+      {musicSrc && <audio ref={musicRef} src={musicSrc} loop preload="auto" onError={(e) => retryAudio(e)} />}
       {!items.length ? (
         <div className="flex h-full items-center justify-center px-6 text-center text-xs text-zinc-400">
           Ajoute des vidéos, stories ou photos depuis la bibliothèque.

@@ -1,8 +1,8 @@
 import React, { Suspense, lazy, useEffect } from 'react'
 import { Routes, Route, Navigate, Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { createClipLot } from './api/clips'
-import Layout from './components/Layout'
-import { Spinner, EmptyState } from './components/ui'
+import Layout from './components/layout/Layout'
+import { Spinner, EmptyState } from './components/common/ui'
 import { Compass } from 'lucide-react'
 
 const Dashboard = lazy(() => import('./pages/Dashboard'))
@@ -14,6 +14,7 @@ const ClipEditor = lazy(() => import('./pages/ClipEditor'))
 const Transcribe = lazy(() => import('./pages/Transcribe'))
 const Montages = lazy(() => import('./pages/Montages'))
 const MontageEditor = lazy(() => import('./pages/MontageEditor'))
+const Stories = lazy(() => import('./pages/Stories'))
 
 const PageLoader = () => (
   <div className="flex h-72 items-center justify-center">
@@ -50,6 +51,13 @@ function LegacyLotRedirect() {
   return <PageLoader />
 }
 
+/** Ancienne adresse des montages rendus : /clips?view=montages. */
+function ClipsRoute() {
+  const [params] = useSearchParams()
+  if (params.get('view') === 'montages') return <Navigate to="/montage?view=rendus" replace />
+  return page(<Clips />)
+}
+
 function NotFound() {
   return (
     <EmptyState
@@ -77,10 +85,11 @@ export default function App() {
         <Route path="/editor" element={<LegacyLotRedirect />} />
         <Route path="/editor/:lotId" element={page(<ClipEditor />)} />
         <Route path="/videos/:videoId/clips/batch-editor" element={<LegacyEditorRedirect />} />
-        <Route path="/clips" element={page(<Clips />)} />
+        <Route path="/clips" element={<ClipsRoute />} />
         <Route path="/sources" element={page(<Sources />)} />
         <Route path="/transcribe" element={page(<Transcribe />)} />
         <Route path="/transcribe/:id" element={page(<Transcribe />)} />
+        <Route path="/stories" element={page(<Stories />)} />
         <Route path="/montage" element={page(<Montages />)} />
         <Route path="/montage/:id" element={page(<MontageEditor />)} />
         <Route path="*" element={<NotFound />} />

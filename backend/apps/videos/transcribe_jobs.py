@@ -29,6 +29,7 @@ from django.conf import settings
 from django.db import close_old_connections
 from django.utils import timezone
 
+from . import storage
 from .models import TranscriptionJob
 
 logger = logging.getLogger(__name__)
@@ -53,24 +54,14 @@ _worker_lock = threading.Lock()
 _models = {}
 
 
-def jobs_root() -> Path:
-    return Path(settings.MEDIA_ROOT) / 'transcriptions'
-
-
 def job_dir(job) -> Path:
-    path = jobs_root() / str(job.pk)
+    path = storage.transcriptions_root() / str(job.pk)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def media_url(path) -> str:
-    if not path:
-        return ''
-    try:
-        rel = Path(path).resolve().relative_to(Path(settings.MEDIA_ROOT).resolve())
-    except ValueError:
-        return ''
-    return settings.MEDIA_URL + rel.as_posix()
+    return (storage.media_url(path) or '') if path else ''
 
 
 def darija_available() -> bool:

@@ -42,6 +42,8 @@ export const uploadAsset = (kind, file) => {
 /** « Voix seule » (musique retirée) : { status: idle|processing|ready|error|unavailable, url?, error? }. */
 export const fetchClipVocals = (id) => client.get(`/videos/clips/${id}/vocals/`).then((r) => r.data)
 export const startClipVocals = (id) => client.post(`/videos/clips/${id}/vocals/`).then((r) => r.data)
+/** Tout un lot, action = 'start' | 'stop' | 'status' : { total, ready, pending, errors, unavailable, error }. */
+export const clipVocalsBulk = (action, ids) => client.post('/videos/clips/vocals/', { action, ids }).then((r) => r.data)
 
 /** Raccourcir / allonger un clip : bornes en secondes dans la vidéo source. */
 export const updateClipWindow = (id, start, end) => client.patch(`/videos/clips/${id}/window/`, { start, end }).then((r) => r.data)
@@ -49,6 +51,6 @@ export const updateClipWindow = (id, start, end) => client.patch(`/videos/clips/
 /** Un clip = la vidéo entière (vidéos déjà verticales : on passe directement à l'habillage). */
 export const createWholeClip = (videoId) => client.post(`/videos/${videoId}/clips/whole/`).then((r) => r.data)
 
-/** Actions groupées : action = 'delete' | 'deploy' | 'undeploy' | 'regenerate'. */
+/** Actions groupées : action = 'delete' | 'delete_source' (vidéo d'origine comprise) | 'deploy' | 'undeploy' | 'regenerate'. */
 export const clipBulkAction = (action, ids) => client.post('/videos/clips/bulk/', { action, ids }).then((r) => r.data)
 export const clipsZipUrl = (ids) => `${client.defaults.baseURL}/videos/clips/zip/?ids=${ids.join(',')}`

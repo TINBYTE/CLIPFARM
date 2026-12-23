@@ -25,6 +25,8 @@ from urllib.parse import urlparse
 from django.conf import settings
 from django.utils import timezone
 
+from . import storage
+
 logger = logging.getLogger(__name__)
 
 INSTAGRAM_DOMAIN = '.instagram.com'
@@ -114,7 +116,7 @@ def _start_gallery_dl(source_id, cmd):
 
 def cookies_path() -> Path:
     configured = os.environ.get('INSTAGRAM_COOKIES_FILE') or getattr(settings, 'INSTAGRAM_COOKIES_FILE', '')
-    return Path(configured) if configured else Path(settings.BASE_DIR) / 'secrets' / 'instagram_cookies.txt'
+    return Path(configured) if configured else storage.secrets_dir() / 'instagram_cookies.txt'
 
 
 def save_instagram_cookies(content: str) -> int:
@@ -369,8 +371,8 @@ def sync_source(source_id, limit=None, redownload=False):
     """
     from .models import SocialSource
     source = SocialSource.objects.select_related('folder').get(pk=source_id)
-    raw_root = Path(settings.MEDIA_ROOT) / 'videos' / 'raw'
-    archive = Path(settings.MEDIA_ROOT) / 'sources' / f'instagram-{source.pk}.sqlite3'
+    raw_root = storage.raw_root()
+    archive = storage.instagram_archive(source.pk)
     archive.parent.mkdir(parents=True, exist_ok=True)
     raw_root.mkdir(parents=True, exist_ok=True)
 

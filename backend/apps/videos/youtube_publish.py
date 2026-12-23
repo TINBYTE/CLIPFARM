@@ -25,10 +25,10 @@ from datetime import timedelta, timezone as dt_timezone
 from pathlib import Path
 
 from celery import shared_task
-from django.conf import settings
 from django.utils import timezone
 
 from .models import Clip, YouTubeUpload
+from .storage import secrets_dir
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ class YouTubeNotConnected(Exception):
 # --- fichiers locaux ----------------------------------------------------------------------------
 
 def _secrets_dir():
-    path = Path(settings.BASE_DIR) / 'secrets'
+    path = secrets_dir()
     path.mkdir(parents=True, exist_ok=True)
     return path
 

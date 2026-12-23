@@ -11,7 +11,7 @@ urlpatterns = [
 
 if settings.DEBUG:
     # Use a range-capable media view in development to support video seeking
-    from apps.videos.views import serve_media_range
+    from apps.videos.views.media import serve_media_range
 
     # Serve media files with Range support at /media/*
     urlpatterns += [

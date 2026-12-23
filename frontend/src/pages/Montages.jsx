@@ -1,10 +1,11 @@
 import React from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, Film, Loader2, Plus, Scissors, Trash2 } from 'lucide-react'
 import { createMontage, deleteMontage, fetchMontage, fetchMontageLibrary, fetchMontages, montageDownloadUrl } from '../api/montages'
-import { mediaUrl } from '../api/videos'
-import { EmptyState, PageHeader, formatDate, formatDuration, useToast } from '../components/ui'
+import { mediaUrl } from '../api/media'
+import { EmptyState, PageHeader, formatDate, formatDuration, useToast } from '../components/common/ui'
+import MontageResults from '../components/montage/MontageResults'
 import { makeItem } from '../lib/montage'
 
 const today = () => {
@@ -12,7 +13,10 @@ const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** Montages : /montage (projets) ou /montage?view=rendus (vidéos rendues, à regarder ou télécharger). */
 export default function Montages() {
+  const [params, setParams] = useSearchParams()
+  const showRendered = params.get('view') === 'rendus'
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { notify } = useToast()
@@ -22,6 +26,7 @@ export default function Montages() {
     refetchInterval: (q) => ((q.state.data || []).some((m) => ['queued', 'rendering'].includes(m.status)) ? 2000 : false),
   })
   const montages = query.data || []
+  const rendered = montages.filter((m) => m.output_url).length
 
   const create = useMutation({
     mutationFn: createMontage,
@@ -71,7 +76,7 @@ export default function Montages() {
 
   return (
     <div>
-      <PageHeader title="Montage" subtitle="Assemble stories, vidéos, reels et clips en une vidéo : transitions, filtres, textes, musique">
+      <PageHeader title="Montages" subtitle="Assemble stories, vidéos, reels et clips en une vidéo : transitions, filtres, textes, musique">
         <button className="action-button-secondary" onClick={() => fromStories.mutate()} disabled={fromStories.isPending} title="Nouveau montage avec toutes les stories téléchargées aujourd’hui">
           {fromStories.isPending ? <Loader2 size={15} className="animate-spin" /> : <CircleDashed size={15} />} Stories du jour
         </button>
@@ -80,7 +85,16 @@ export default function Montages() {
         </button>
       </PageHeader>
 
-      {!montages.length && !query.isLoading ? (
+      <div className="mb-5">
+        <div className="segmented" role="group" aria-label="Affichage">
+          <button aria-pressed={!showRendered} onClick={() => setParams({})}>Projets{montages.length ? ` (${montages.length})` : ''}</button>
+          <button aria-pressed={showRendered} onClick={() => setParams({ view: 'rendus' })}>Rendus{rendered ? ` (${rendered})` : ''}</button>
+        </div>
+      </div>
+
+      {showRendered ? (
+        <MontageResults montages={montages} loading={query.isLoading} />
+      ) : !montages.length && !query.isLoading ? (
         <EmptyState
           icon={Scissors}
           title="Aucun montage"
@@ -110,8 +124,8 @@ export default function Montages() {
                     </div>
                   )}
                   <div className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] text-white">
-                    {busy ? <Loader2 size={10} className="animate-spin" /> : m.status === 'done' ? <CheckCircle2 size={10} className="text-emerald-400" /> : m.status === 'error' ? <AlertTriangle size={10} className="text-rose-400" /> : null}
-                    {busy ? `${m.progress || 0} %` : m.status === 'done' ? 'Rendu' : m.status === 'error' ? 'Erreur' : 'Brouillon'}
+                    {busy ? <Loader2 size={10} className="animate-spin" /> : m.status === 'done' && !m.output_missing ? <CheckCircle2 size={10} className="text-emerald-400" /> : m.status === 'error' || m.output_missing ? <AlertTriangle size={10} className="text-rose-400" /> : null}
+                    {busy ? `${m.progress || 0} %` : m.status === 'error' ? 'Erreur' : m.output_missing ? 'Rendu introuvable' : m.status === 'done' ? 'Rendu' : 'Brouillon'}
                   </div>
                 </Link>
                 <div className="space-y-1 p-3">
@@ -122,6 +136,11 @@ export default function Montages() {
                     {m.items_count} élément{m.items_count > 1 ? 's' : ''}
                     {m.duration ? ` · ${formatDuration(m.duration)}` : ''} · {formatDate(m.updated_at)}
                   </div>
+                  {m.missing?.length > 0 && (
+                    <div className="flex items-center gap-1 text-[11px] text-rose-600" title={m.missing.map((x) => x.name).join('\n')}>
+                      <AlertTriangle size={11} className="shrink-0" /> {m.missing.length} média{m.missing.length > 1 ? 's' : ''} introuvable{m.missing.length > 1 ? 's' : ''}
+                    </div>
+                  )}
                   <div className="flex items-center gap-1 pt-1">
                     {m.output_url && (
                       <a className="icon-button !h-7 !w-7" href={montageDownloadUrl(m.id)} download title="Télécharger le rendu" aria-label="Télécharger">

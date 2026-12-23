@@ -10,6 +10,7 @@ from celery import shared_task
 from django.conf import settings
 from django.utils import timezone
 
+from . import storage
 from .models import Video
 
 import yt_dlp
@@ -323,7 +324,7 @@ def download_video_task(self, video_pk):
             info = ydl.extract_info(video.source_url, download=False)
             video_id = info.get('id') or info.get('url') or ''
 
-            dest_dir = Path(settings.MEDIA_ROOT) / 'videos' / 'raw' / video_id
+            dest_dir = storage.raw_root() / video_id
             dest_dir.mkdir(parents=True, exist_ok=True)
 
         download_opts = build_ydl_options(
@@ -429,7 +430,7 @@ def download_video_or_playlist_task(self, video_pk, is_playlist=False):
                 return {'status': 'cancelled'}
 
             video_id = entry_info.get('id', f'video_{idx}')
-            dest_dir = Path(settings.MEDIA_ROOT) / 'videos' / 'raw' / video_id
+            dest_dir = storage.raw_root() / video_id
             dest_dir.mkdir(parents=True, exist_ok=True)
 
             ydl_opts = build_ydl_options(
@@ -577,7 +578,7 @@ def resolve_whisper_model(model_size):
     if model_size != DARIJA_MODEL_KEY:
         return model_size
     configured = os.environ.get('WHISPER_DARIJA_MODEL') or getattr(settings, 'WHISPER_DARIJA_MODEL', '')
-    path = Path(configured) if configured else Path(settings.BASE_DIR) / 'models' / 'whisper-darija-turbo-ct2'
+    path = Path(configured) if configured else storage.models_dir() / 'whisper-darija-turbo-ct2'
     if configured and not path.exists():
         return configured  # identifiant Hugging Face d'un modèle déjà converti (ex. org/modele-ct2)
     if not (path / 'model.bin').exists():
@@ -625,7 +626,7 @@ def transcribe_video_task(self, video_pk, model_size='darija'):
 
     audio_path = str(media_files[0])
 
-    transcripts_dir = Path(settings.MEDIA_ROOT) / 'videos' / 'transcripts' / (video.video_id or str(video.id))
+    transcripts_dir = storage.transcripts_dir(video)
     transcripts_dir.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -761,7 +762,7 @@ TRANSCRIPT_ERROR_KEYS = ('transcribe_error', 'transcribe_exception', 'pipeline_e
 
 
 def transcripts_dir_for(video) -> Path:
-    path = Path(settings.MEDIA_ROOT) / 'videos' / 'transcripts' / (video.video_id or str(video.id))
+    path = storage.transcripts_dir(video)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -1218,7 +1219,7 @@ def cut_clips_task(self, video_pk, max_clips=5, clip_duration=30, speed=1.0):
         return {'error': 'no media file found'}
 
     source_file = str(media_files[0])
-    clips_root = Path(settings.MEDIA_ROOT) / 'videos' / 'clips' / (video.video_id or str(video.id))
+    clips_root = storage.cuts_dir(video)
     clips_root.mkdir(parents=True, exist_ok=True)
 
     chosen = list(Moment.objects.filter(video=video, selected=True).order_by('rank'))
@@ -1533,15 +1534,19 @@ def render_vertical_task(self, clip_pk, mode='blur', speed=1.0, music_path=None,
 
         # Ancien rendu rangé ailleurs (ancienne convention, dossier changé) : on le retire.
         try:
-            if previous_render and previous_render.exists() and previous_render.resolve() != out_path.resolve():
-                previous_render.unlink()
-                cleanup_empty_dirs(previous_render.parent)
+            if previous_render and previous_render.resolve() != out_path.resolve():
+                from .media_refs import media_moved
+                media_moved(previous_render, out_path)  # les montages suivent le nouveau fichier
+                if previous_render.exists():
+                    previous_render.unlink()
+                    cleanup_empty_dirs(previous_render.parent)
         except Exception:
             logger.warning('Ancien rendu non supprimé : %s', previous_render)
 
         # delete source clip to save space only if requested and it is not inside the rendered output dir
         try:
-            if delete_source and src.exists() and src.parent != out_dir and src != out_path:
+            from .media_refs import montages_using
+            if delete_source and src.exists() and src.parent != out_dir and src != out_path and not montages_using(src):
                 src.unlink()
         except Exception:
             pass

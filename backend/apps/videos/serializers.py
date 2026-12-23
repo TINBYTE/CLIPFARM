@@ -2,6 +2,7 @@ from pathlib import Path
 from rest_framework import serializers
 from django.conf import settings
 from .models import Video, Moment, Clip, ClipEdit, Folder
+from .storage import media_url
 
 
 class VideoFolderSerializer(serializers.ModelSerializer):
@@ -82,9 +83,6 @@ class VideoSerializer(serializers.ModelSerializer):
         This will look for common media files inside the `downloads_path` folder
         and return the first matching file's MEDIA_URL path.
         """
-        from pathlib import Path
-        from django.conf import settings
-
         if not obj.downloads_path:
             return None
         try:
@@ -93,8 +91,7 @@ class VideoSerializer(serializers.ModelSerializer):
             for ext in ('*.mp4', '*.mkv', '*.webm'):
                 files = list(dest.glob(ext))
                 if files:
-                    rel = files[0].relative_to(settings.MEDIA_ROOT).as_posix()
-                    return f"{settings.MEDIA_URL}{rel}"
+                    return media_url(files[0])
         except Exception:
             return None
         return None
@@ -179,13 +176,7 @@ class ClipSerializer(serializers.ModelSerializer):
         return rendered and bool(obj.file_path) and Path(obj.file_path).exists()
 
     def get_video_url(self, obj):
-        if not obj.file_path or not Path(obj.file_path).exists():
-            return None
-        try:
-            rel = Path(obj.file_path).relative_to(settings.MEDIA_ROOT)
-            return f"{settings.MEDIA_URL}{rel.as_posix()}"
-        except ValueError:
-            return None
+        return media_url(obj.file_path) if obj.file_path and Path(obj.file_path).exists() else None
 
     def get_moment(self, obj):
         if obj.moment:
@@ -228,13 +219,7 @@ class ClipDetailSerializer(serializers.ModelSerializer):
         read_only_fields = ('id', 'video', 'moment', 'status', 'file_path', 'file_name', 'is_deployed', 'deployed_at', 'rendered_at', 'created_at')
 
     def get_video_url(self, obj):
-        if not obj.file_path or not Path(obj.file_path).exists():
-            return None
-        try:
-            rel = Path(obj.file_path).relative_to(settings.MEDIA_ROOT)
-            return f"{settings.MEDIA_URL}{rel.as_posix()}"
-        except ValueError:
-            return None
+        return media_url(obj.file_path) if obj.file_path and Path(obj.file_path).exists() else None
 
     def get_moment(self, obj):
         if obj.moment:

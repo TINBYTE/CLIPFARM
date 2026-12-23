@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronLeft,
   ChevronRight,
+  Clapperboard,
   Download,
   Smartphone,
   Film,
@@ -14,25 +15,18 @@ import {
   Search,
   Trash2,
 } from 'lucide-react'
-import {
-  createFolder,
-  deleteFolder,
-  deleteVideo,
-  fetchFolders,
-  fetchVideos,
-  folderClipsZipUrl,
-  moveVideoToFolder,
-  updateFolder,
-  videoBulkAction,
-} from '../api/videos'
+import { createFolder, deleteFolder, folderClipsZipUrl, updateFolder } from '../api/folders'
+import { deleteVideo, fetchVideos, moveVideoToFolder, videoBulkAction } from '../api/videos'
 import { createWholeClips } from '../api/clips'
 import { useOpenLot } from '../lib/useOpenLot'
-import { BulkButton, SelectBox, SelectToggle, SelectionBar, useSelection } from '../components/Selection'
-import StatusBadge from '../components/StatusBadge'
-import VideoThumb from '../components/VideoThumb'
-import { useShell } from '../components/Layout'
-import { EmptyState, ErrorState, Modal, PageHeader, formatDate, isRunning, useToast } from '../components/ui'
-import { cn } from '../lib/utils'
+import { BulkButton, SelectBox, SelectToggle, SelectionBar, useSelection } from '../components/common/Selection'
+import StatusBadge from '../components/common/StatusBadge'
+import FolderBreadcrumb from '../components/folders/FolderBreadcrumb'
+import VideoThumb from '../components/videos/VideoThumb'
+import { useShell } from '../components/layout/Layout'
+import { EmptyState, ErrorState, Modal, PageHeader, formatDate, isRunning, useToast } from '../components/common/ui'
+import { useFolders } from '../lib/useFolders'
+import { cn, keptByMontage } from '../lib/utils'
 
 const PAGE_SIZE = 20
 
@@ -108,21 +102,8 @@ export default function Videos() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search])
 
-  const foldersQuery = useQuery({ queryKey: ['folders'], queryFn: fetchFolders })
-  const folders = foldersQuery.data || []
-  const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
-  const current = folderId ? byId.get(folderId) : null
-  const children = folders.filter((f) => (f.parent ?? null) === (folderId ?? null))
-  const breadcrumb = useMemo(() => {
-    const chain = []
-    let node = current
-    while (node && chain.length < 50) {
-      chain.unshift(node)
-      node = node.parent ? byId.get(node.parent) : null
-    }
-    return chain
-  }, [current, byId])
-  const subfolderCount = (id) => folders.filter((f) => f.parent === id).length
+  const { query: foldersQuery, folders, current, breadcrumb, childrenOf, totalOf } = useFolders(folderId)
+  const children = childrenOf(folderId)
 
   const listFolder = q ? undefined : folderId || 'root'
   const query = useQuery({
@@ -163,7 +144,8 @@ export default function Videos() {
     mutationFn: ({ action, folder }) => videoBulkAction(action, selection.ids, action === 'move' ? { folder } : {}),
     onSuccess: (data, { action }) => {
       if (action === 'delete') {
-        notify(`${data.done} vidéo(s) supprimée(s).${data.skipped ? ` ${data.skipped} en cours de traitement, gardée(s).` : ''}`, 'success')
+        if (data.in_use) notify(keptByMontage(data), 'error')
+        if (data.done || data.skipped) notify(`${data.done} vidéo(s) supprimée(s).${data.skipped ? ` ${data.skipped} en cours de traitement, gardée(s).` : ''}`, 'success')
         selection.clear()
         queryClient.invalidateQueries({ queryKey: ['dashboard'] })
       } else {
@@ -182,7 +164,7 @@ export default function Videos() {
       refresh()
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
-    onError: () => notify('Suppression impossible.', 'error'),
+    onError: (error) => notify(errorText(error, 'Suppression impossible.'), 'error'),
   })
 
   const moveMutation = useMutation({
@@ -241,8 +223,11 @@ export default function Videos() {
     onDrop: dropOn(folder),
   })
 
-  const title = q ? `Recherche « ${q} »` : current ? current.name : 'Vidéos'
-  const subtitle = `${total} vidéo${total > 1 ? 's' : ''}${!q && children.length ? ` · ${children.length} dossier${children.length > 1 ? 's' : ''}` : ''}`
+  const title = q ? `Recherche « ${q} »` : current ? current.name : 'Vidéos brutes'
+  // Sous-dossiers compris, comme sur les cartes et la page Clips.
+  const roots = current ? [current] : childrenOf(null)
+  const shown = q ? total : roots.reduce((sum, f) => sum + totalOf(f.id, (x) => x.video_count), current ? 0 : total)
+  const subtitle = `${shown} vidéo${shown > 1 ? 's' : ''}${!q && children.length ? ` · ${children.length} dossier${children.length > 1 ? 's' : ''}` : ''}`
 
   return (
     <div>
@@ -251,27 +236,13 @@ export default function Videos() {
         subtitle={subtitle}
         eyebrow={
           !q && (
-            <nav className="mb-1 flex flex-wrap items-center gap-1 text-xs text-zinc-500" aria-label="Dossiers">
-              <button
-                className={cn('rounded px-1 hover:text-zinc-900', dropTarget === 'root' && 'bg-sky-100 text-sky-800')}
-                onClick={() => setQuery({ folder: '' })}
-                {...dropProps(null)}
-              >
-                Toutes les vidéos
-              </button>
-              {breadcrumb.map((f) => (
-                <React.Fragment key={f.id}>
-                  <ChevronRight size={12} className="text-zinc-300" />
-                  <button
-                    className={cn('rounded px-1 hover:text-zinc-900', f.id === folderId && 'font-medium text-zinc-900', dropTarget === f.id && 'bg-sky-100 text-sky-800')}
-                    onClick={() => setQuery({ folder: String(f.id) })}
-                    {...dropProps(f)}
-                  >
-                    {f.name}
-                  </button>
-                </React.Fragment>
-              ))}
-            </nav>
+            <FolderBreadcrumb
+              rootLabel="Toutes les vidéos"
+              breadcrumb={breadcrumb}
+              onOpen={(id) => setQuery({ folder: id ? String(id) : '' })}
+              dropProps={dropProps}
+              dropTarget={dropTarget}
+            />
           )
         }
       >
@@ -281,6 +252,9 @@ export default function Videos() {
         </div>
         {current && !q && (
           <>
+            <Link className="action-button-secondary" to={`/clips?folder=${current.id}`} title="Clips produits à partir des vidéos de ce dossier">
+              <Clapperboard size={14} /> Voir les clips
+            </Link>
             <a className="action-button-secondary" href={folderClipsZipUrl(current.id)} download title="Télécharger tous les clips rendus de ce dossier et de ses sous-dossiers (.zip)">
               <Download size={14} /> Clips (.zip)
             </a>
@@ -306,7 +280,8 @@ export default function Videos() {
       {!q && children.length > 0 && (
         <div className="mb-6 grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
           {children.map((folder) => {
-            const subs = subfolderCount(folder.id)
+            const subs = childrenOf(folder.id).length
+            const count = totalOf(folder.id, (f) => f.video_count)
             return (
               <div
                 key={folder.id}
@@ -318,7 +293,7 @@ export default function Videos() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium text-zinc-900">{folder.name}</div>
                   <div className="text-[11px] text-zinc-500">
-                    {folder.video_count} vidéo{folder.video_count > 1 ? 's' : ''}
+                    {count} vidéo{count > 1 ? 's' : ''}
                     {subs > 0 && ` · ${subs} dossier${subs > 1 ? 's' : ''}`}
                   </div>
                 </div>
@@ -361,10 +336,10 @@ export default function Videos() {
             </div>
           ))}
         </div>
-      ) : list.length === 0 ? (
+      ) : list.length === 0 && !q && children.length > 0 ? null : list.length === 0 ? (
         <EmptyState
           icon={q ? Search : current ? FolderIcon : Film}
-          title={q ? 'Aucun résultat' : current ? 'Dossier vide' : children.length ? 'Aucune vidéo hors dossier' : 'Aucune vidéo'}
+          title={q ? 'Aucun résultat' : current ? 'Dossier vide' : 'Aucune vidéo'}
           action={
             !q && (
               <button className="action-button-primary btn-sm" onClick={() => openAddVideo(folderId)}>

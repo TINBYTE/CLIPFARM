@@ -1,18 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clapperboard, ChevronLeft, ChevronRight, Download, Folder as FolderIcon, Loader2, Paintbrush, Scissors } from 'lucide-react'
+import { Clapperboard, ChevronLeft, ChevronRight, Download, Film, Folder as FolderIcon, Loader2, Paintbrush } from 'lucide-react'
 import client from '../api/client'
-import { fetchFolders, fetchVideos, folderClipsZipUrl } from '../api/videos'
-import { cn } from '../lib/utils'
+import { folderClipsZipUrl } from '../api/folders'
+import { fetchVideos } from '../api/videos'
+import { useFolders } from '../lib/useFolders'
 import { useOpenLot } from '../lib/useOpenLot'
 import { deleteClip, regenerateClipMetadata } from '../api/clips'
-import ClipCard from '../components/ClipCard'
-import MontageResults from '../components/MontageResults'
-import { fetchMontages } from '../api/montages'
-import { ClipBulkActions, SelectToggle, SelectionBar, useSelection } from '../components/Selection'
-import { EmptyState, ErrorState, PageHeader, useToast } from '../components/ui'
-import YouTubeDeployModal, { PENDING_KEY, YouTubeIcon } from '../components/YouTubeDeployModal'
+import ClipCard from '../components/clips/ClipCard'
+import FolderBreadcrumb from '../components/folders/FolderBreadcrumb'
+import { ClipBulkActions, SelectToggle, SelectionBar, useSelection } from '../components/common/Selection'
+import { EmptyState, ErrorState, PageHeader, useToast } from '../components/common/ui'
+import YouTubeDeployModal, { PENDING_KEY, YouTubeIcon } from '../components/clips/YouTubeDeployModal'
 
 const PAGE_SIZE = 20
 const STATES = [
@@ -32,7 +32,6 @@ export default function Clips() {
   const state = params.get('state') ?? 'ready'
   const videoId = params.get('video') || ''
   const showAll = params.get('view') === 'all'
-  const showMontages = params.get('view') === 'montages'
   const flat = showAll || Boolean(videoId)
   const folderId = params.get('folder') ? Number(params.get('folder')) : null
   const page = Math.max(1, Number(params.get('page')) || 1)
@@ -85,46 +84,14 @@ export default function Clips() {
       return next
     })
 
-  // Rendus de la page Montage (vue « Montages »).
-  const montagesQuery = useQuery({
-    queryKey: ['montages'],
-    queryFn: fetchMontages,
-    refetchInterval: (q) => ((q.state.data || []).some((m) => ['queued', 'rendering'].includes(m.status)) ? 3000 : false),
-  })
-  const montages = montagesQuery.data || []
-  const renderedMontages = montages.filter((m) => m.output_url).length
-
-  const foldersQuery = useQuery({ queryKey: ['folders'], queryFn: fetchFolders })
+  const { current, breadcrumb, childrenOf, totalOf } = useFolders(folderId)
   const countsQuery = useQuery({
     queryKey: ['clips', 'folder-counts', state],
     queryFn: () => client.get('/videos/clips/folder-counts/', { params: { state: state || undefined } }).then((r) => r.data),
   })
-  const folders = useMemo(() => foldersQuery.data || [], [foldersQuery.data])
-  const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
-  const current = folderId ? byId.get(folderId) : null
-  const breadcrumb = useMemo(() => {
-    const chain = []
-    let node = current
-    while (node && chain.length < 50) {
-      chain.unshift(node)
-      node = node.parent ? byId.get(node.parent) : null
-    }
-    return chain
-  }, [current, byId])
   // Clips d'un dossier et de tous ses sous-dossiers (pour les cartes).
-  const totalIn = useMemo(() => {
-    const counts = countsQuery.data || {}
-    const memo = new Map()
-    const sum = (id) => {
-      if (memo.has(id)) return memo.get(id)
-      memo.set(id, 0)
-      const value = (counts[String(id)] || 0) + folders.filter((f) => f.parent === id).reduce((acc, f) => acc + sum(f.id), 0)
-      memo.set(id, value)
-      return value
-    }
-    return sum
-  }, [countsQuery.data, folders])
-  const children = flat ? [] : folders.filter((f) => (f.parent ?? null) === (folderId ?? null) && totalIn(f.id) > 0)
+  const totalIn = (id) => totalOf(id, (f) => countsQuery.data?.[String(f?.id)])
+  const children = flat ? [] : childrenOf(folderId).filter((f) => totalIn(f.id) > 0)
 
   const videosQuery = useQuery({
     queryKey: ['videos', 'list', 1, showAll ? 'all' : folderId || 'root', ''],
@@ -159,6 +126,7 @@ export default function Clips() {
       notify('Clip supprimé.', 'success')
       invalidate()
     },
+    onError: (error) => notify(error.response?.data?.error || 'Suppression impossible.', 'error'),
   })
 
   // Tous les clips affichés (toutes les pages) -> éditeur en lot.
@@ -187,28 +155,10 @@ export default function Clips() {
 
   const viewSwitch = (
     <div className="segmented" role="group" aria-label="Affichage">
-      <button aria-pressed={!showAll && !showMontages} onClick={() => goFolder(showMontages ? null : folderId)}>Par dossier</button>
+      <button aria-pressed={!showAll} onClick={() => goFolder(folderId)}>Par dossier</button>
       <button aria-pressed={showAll} onClick={() => setParams({ view: 'all', state })}>Tout</button>
-      <button aria-pressed={showMontages} onClick={() => setParams({ view: 'montages' })} title="Vidéos rendues depuis la page Montage">
-        <Scissors size={13} className="mr-1 inline" />
-        Montages{renderedMontages ? ` (${renderedMontages})` : ''}
-      </button>
     </div>
   )
-
-  if (showMontages) {
-    return (
-      <div>
-        <PageHeader title="Montages" subtitle={`${renderedMontages} montage${renderedMontages > 1 ? 's' : ''} rendu${renderedMontages > 1 ? 's' : ''}`}>
-          <Link className="action-button-secondary" to="/montage">
-            <Scissors size={14} /> Page Montage
-          </Link>
-        </PageHeader>
-        <div className="mb-5 flex flex-wrap items-center gap-2">{viewSwitch}</div>
-        <MontageResults montages={montages} loading={montagesQuery.isLoading} />
-      </div>
-    )
-  }
 
   return (
     <div>
@@ -217,19 +167,7 @@ export default function Clips() {
         subtitle={`${shownTotal} clip${shownTotal > 1 ? 's' : ''}${children.length ? ` · ${children.length} dossier${children.length > 1 ? 's' : ''}` : ''}`}
         eyebrow={
           !showAll && (
-            <nav className="mb-1 flex flex-wrap items-center gap-1 text-xs text-zinc-500" aria-label="Dossiers">
-              <button className="rounded px-1 hover:text-zinc-900" onClick={() => goFolder(null)}>
-                Tous les dossiers
-              </button>
-              {breadcrumb.map((f) => (
-                <React.Fragment key={f.id}>
-                  <ChevronRight size={12} className="text-zinc-300" />
-                  <button className={cn('rounded px-1 hover:text-zinc-900', f.id === folderId && 'font-medium text-zinc-900')} onClick={() => goFolder(f.id)}>
-                    {f.name}
-                  </button>
-                </React.Fragment>
-              ))}
-            </nav>
+            <FolderBreadcrumb rootLabel="Tous les dossiers" breadcrumb={breadcrumb} onOpen={goFolder} />
           )
         }
       >
@@ -256,6 +194,11 @@ export default function Clips() {
           >
             {editAllMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Paintbrush size={14} />} Éditer tous ({total})
           </button>
+        )}
+        {!showAll && current && (
+          <Link className="action-button-secondary" to={`/videos?folder=${current.id}`} title="Vidéos brutes de ce dossier">
+            <Film size={14} /> Voir les vidéos
+          </Link>
         )}
         {!showAll && current && (
           <a className="action-button-secondary" href={folderClipsZipUrl(current.id)} download title="Télécharger les clips rendus de ce dossier et de ses sous-dossiers (.zip)">
@@ -285,19 +228,8 @@ export default function Clips() {
 
       {clipsQuery.isError && <ErrorState error={clipsQuery.error} onRetry={clipsQuery.refetch} />}
 
-      {(children.length > 0 || (!flat && !folderId && renderedMontages > 0)) && (
+      {children.length > 0 && (
         <div className="mb-6 grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
-          {!flat && !folderId && renderedMontages > 0 && (
-            <button type="button" className="card flex items-center gap-3 p-3 text-left transition hover:border-zinc-300" onClick={() => setParams({ view: 'montages' })}>
-              <Scissors size={20} className="shrink-0 text-violet-500" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium text-zinc-900">Montages</div>
-                <div className="text-[11px] text-zinc-500">
-                  {renderedMontages} rendu{renderedMontages > 1 ? 's' : ''}
-                </div>
-              </div>
-            </button>
-          )}
           {children.map((folder) => (
             <button key={folder.id} type="button" className="card flex items-center gap-3 p-3 text-left transition hover:border-zinc-300" onClick={() => goFolder(folder.id)}>
               <FolderIcon size={20} className="shrink-0 text-amber-500" fill="currentColor" fillOpacity={0.2} />
