@@ -100,12 +100,12 @@ export function ErrorState({ error, onRetry }) {
 export function PageHeader({ title, subtitle, children, eyebrow }) {
   return (
     <div className="page-header">
-      <div className="min-w-0">
+      <div className="min-w-0 sm:flex-1 sm:basis-72">
         {eyebrow}
         <h1 className="page-title truncate">{title}</h1>
         {subtitle && <p className="page-subtitle">{subtitle}</p>}
       </div>
-      {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{children}</div>}
     </div>
   )
 }
