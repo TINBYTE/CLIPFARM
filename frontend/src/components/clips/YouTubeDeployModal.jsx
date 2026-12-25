@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, CalendarClock, CircleAlert, CircleCheck, Copy, ExternalLink, Loader2, Lock, Plug, Unplug } from 'lucide-react'
+import { Ban, CalendarClock, CircleAlert, CircleCheck, Copy, ExternalLink, Loader2, Lock, Plug, Shuffle, Unplug } from 'lucide-react'
 import {
   cancelYouTubeBatch,
   deployToYouTube,
@@ -13,10 +13,10 @@ import {
 } from '../../api/youtube'
 import { Modal, ProgressBar, useToast } from '../common/ui'
 import { cn } from '../../lib/utils'
+import { DESCRIPTION_MAX, TAGS_MAX, TITLE_MAX, drawTitles, fitTags, mergeDescription, mergeTags, parseTags, parseTitles, tagsLength } from '../../lib/youtubeFields'
 
 const OPTIONS_KEY = 'clipfarm.youtube.options'
 export const PENDING_KEY = 'clipfarm.youtube.pending'
-const TITLE_MAX = 100
 
 // Catégories YouTube (identifiants de l'API).
 const CATEGORIES = [
@@ -65,7 +65,7 @@ const loadOptions = () => {
 
 /**
  * Déployer des clips sur YouTube : connexion de la chaîne, champs pré-remplis
- * (titre, description, tags), horaires espacés (+2 h par défaut), puis suivi de l'envoi.
+ * (titre, description, tags), titres tirés d'une liste, description et mots-clés communs à tout le lot, horaires espacés (+2 h par défaut), puis suivi de l'envoi.
  */
 export default function YouTubeDeployModal(props) {
   // Portail : la barre de sélection (backdrop-blur) piégerait sinon la position « fixed » de la fenêtre.
@@ -81,7 +81,8 @@ function DeployDialog({ ids, onClose }) {
   const [schedule, setSchedule] = useState(Boolean(saved.schedule))
   const [category, setCategory] = useState(saved.category || '22')
   const [kids, setKids] = useState(false)
-  const [edits, setEdits] = useState({}) // {id: {title, description}}
+  const [edits, setEdits] = useState({}) // {id: {title, description, tags (texte)}} : prioritaire sur les champs communs
+  const [common, setCommon] = useState({ titles: '', repeatTitles: false, titleSeed: Math.floor(Math.random() * 2 ** 32), description: '', replaceDescription: false, tags: '', replaceTags: false })
   const [openDesc, setOpenDesc] = useState(null)
   const [resend, setResend] = useState({}) // clips déjà sur YouTube à renvoyer quand même
   const [batch, setBatch] = useState(null)
@@ -103,6 +104,22 @@ function DeployDialog({ ids, onClose }) {
   const items = previewQuery.data || []
   const sendable = items.filter((c) => c.rendered && (!c.already_url || resend[c.id]))
   const startDate = new Date(start)
+  const sendableIds = sendable.map((c) => c.id).join(',')
+  /** {id du clip: titre tiré au hasard dans la liste collée} */
+  const drawnTitles = useMemo(() => {
+    const clipIds = sendableIds ? sendableIds.split(',') : []
+    const drawn = drawTitles(parseTitles(common.titles), clipIds.length, common.titleSeed, common.repeatTitles)
+    return Object.fromEntries(drawn.map((title, i) => [clipIds[i], title]))
+  }, [common.titles, common.titleSeed, common.repeatTitles, sendableIds])
+  /** Titre, description et mots-clés tels qu'ils seront envoyés. */
+  const fieldsOf = (clip) => {
+    const edit = edits[clip.id] || {}
+    return {
+      title: edit.title ?? drawnTitles[clip.id] ?? clip.title,
+      description: edit.description ?? mergeDescription(clip, common.description, common.replaceDescription),
+      tags: edit.tags !== undefined ? fitTags(parseTags(edit.tags)) : mergeTags(clip, common.tags, common.replaceTags),
+    }
+  }
   const slotOf = (index) => new Date(startDate.getTime() + index * Number(interval || 0) * 3600 * 1000)
   const startTooSoon = schedule && startDate.getTime() < Date.now() + 15 * 60 * 1000
 
@@ -115,7 +132,7 @@ function DeployDialog({ ids, onClose }) {
         schedule,
         category_id: category,
         made_for_kids: kids,
-        overrides: edits,
+        overrides: Object.fromEntries(sendable.map((c) => [c.id, fieldsOf(c)])),
       }),
     onSuccess: (data) => {
       setBatch(data.batch)
@@ -157,6 +174,7 @@ function DeployDialog({ ids, onClose }) {
   }
 
   const setEdit = (id, patch) => setEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
+  const resetToCommon = (id) => setEdits(({ [id]: _dropped, ...rest }) => rest)
 
   /* ---------------------------------------------------------------- suivi de l'envoi */
   if (batch) {
@@ -281,10 +299,15 @@ function DeployDialog({ ids, onClose }) {
           {startTooSoon && <p className="mt-1 text-[11px] text-rose-600">La première publication doit être dans au moins 15 minutes.</p>}
         </div>
 
+        <CommonFields value={common} onChange={(patch) => setCommon((c) => ({ ...c, ...patch }))} count={sendable.length} />
+
         <div>
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-            Clips ({items.length}) — titre, description et tags remplis automatiquement
-          </h4>
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Clips ({items.length})</h4>
+          {!previewQuery.isLoading && ids.length > items.length && (
+            <p className="mb-2 text-[11px] text-amber-700">
+              {ids.length} clips sélectionnés, mais un lot en compte {items.length} au maximum (YouTube limite aussi les envois par jour). Envoie les autres dans un second lot.
+            </p>
+          )}
           {previewQuery.isLoading ? (
             <div className="skeleton h-24" />
           ) : (
@@ -292,8 +315,8 @@ function DeployDialog({ ids, onClose }) {
               {items.map((clip) => {
                 const order = sendable.findIndex((c) => c.id === clip.id)
                 const included = order >= 0
-                const title = edits[clip.id]?.title ?? clip.title
-                const description = edits[clip.id]?.description ?? clip.description
+                const { title, description, tags } = fieldsOf(clip)
+                const custom = Boolean(edits[clip.id])
                 return (
                   <li key={clip.id} className={cn('rounded-lg border border-zinc-200 p-2.5', !included && 'bg-zinc-50 opacity-70')}>
                     <div className="flex items-center gap-2">
@@ -312,10 +335,17 @@ function DeployDialog({ ids, onClose }) {
                       <span className="w-36 shrink-0 text-right text-[11px] tabular-nums text-zinc-600">{included && !Number.isNaN(startDate.getTime()) ? formatSlot(slotOf(order)) : ''}</span>
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-7 text-[11px] text-zinc-500">
-                      <span className="truncate">{clip.tags.map((t) => `#${t}`).join(' ')}</span>
+                      <span className="min-w-0 max-w-full truncate" title={tags.join(', ')}>
+                        {tags.length ? tags.join(', ') : 'Aucun mot-clé'}
+                      </span>
                       {included && (
                         <button className="text-zinc-600 underline-offset-2 hover:underline" onClick={() => setOpenDesc(openDesc === clip.id ? null : clip.id)}>
-                          {openDesc === clip.id ? 'Masquer la description' : 'Description'}
+                          {openDesc === clip.id ? 'Masquer' : 'Description et mots-clés'}
+                        </button>
+                      )}
+                      {included && custom && (
+                        <button className="text-sky-700 underline-offset-2 hover:underline" onClick={() => resetToCommon(clip.id)} title="Oublier les changements faits sur ce clip">
+                          Modifié à part : reprendre les champs communs
                         </button>
                       )}
                       {!clip.rendered && <span className="text-amber-600">Pas encore rendu : ignoré</span>}
@@ -331,13 +361,24 @@ function DeployDialog({ ids, onClose }) {
                       )}
                     </div>
                     {included && openDesc === clip.id && (
-                      <textarea
-                        className="input mt-2 min-h-[90px] w-full text-xs"
-                        value={description}
-                        maxLength={4900}
-                        onChange={(e) => setEdit(clip.id, { description: e.target.value })}
-                        aria-label="Description YouTube"
-                      />
+                      <div className="mt-2 space-y-2 pl-7">
+                        <textarea
+                          className="input min-h-[90px] w-full text-xs"
+                          dir="auto"
+                          value={description}
+                          maxLength={DESCRIPTION_MAX}
+                          onChange={(e) => setEdit(clip.id, { description: e.target.value })}
+                          aria-label="Description YouTube"
+                        />
+                        <input
+                          className="input w-full text-xs"
+                          dir="auto"
+                          value={edits[clip.id]?.tags ?? tags.join(', ')}
+                          onChange={(e) => setEdit(clip.id, { tags: e.target.value })}
+                          placeholder="Mots-clés séparés par des virgules"
+                          aria-label="Mots-clés YouTube"
+                        />
+                      </div>
                     )}
                   </li>
                 )
@@ -347,6 +388,111 @@ function DeployDialog({ ids, onClose }) {
         </div>
       </div>
     </Modal>
+  )
+}
+
+/** Description et mots-clés appliqués à tous les clips du lot (chaque clip reste modifiable). */
+function CommonFields({ value, onChange, count }) {
+  const tags = parseTags(value.tags)
+  const length = tagsLength(tags)
+  const dropped = tags.length - fitTags(tags).length
+  const titles = parseTitles(value.titles)
+  const mode = (key, label) => (
+    <div className="segmented" role="group" aria-label={label}>
+      <button aria-pressed={!value[key]} onClick={() => onChange({ [key]: false })}>
+        Ajouter
+      </button>
+      <button aria-pressed={value[key]} onClick={() => onChange({ [key]: true })}>
+        Remplacer
+      </button>
+    </div>
+  )
+  return (
+    <section className="space-y-3 rounded-lg border border-zinc-200 p-3">
+      <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+        Pour tous les clips ({count})
+      </h4>
+      <div>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label className="text-xs font-medium text-zinc-600" htmlFor="yt-common-titles">
+            Liste de titres, un par ligne
+          </label>
+          <button
+            className="action-button-secondary btn-sm"
+            onClick={() => onChange({ titleSeed: Math.floor(Math.random() * 2 ** 32) })}
+            disabled={titles.length < 2}
+            title="Refaire le tirage au hasard"
+          >
+            <Shuffle size={13} /> Mélanger
+          </button>
+        </div>
+        <textarea
+          id="yt-common-titles"
+          className="input min-h-[96px] w-full text-xs"
+          dir="auto"
+          value={value.titles}
+          onChange={(e) => onChange({ titles: e.target.value })}
+          placeholder={'titre 1\ntitre 2\ntitre 3'}
+        />
+        <p className="mt-1 text-[11px] text-zinc-500">
+          {!titles.length
+            ? 'Placés au hasard sur les clips. Sans liste, chaque clip garde son titre.'
+            : titles.length >= count
+              ? `${titles.length} titre(s) pour ${count} clip(s) : chaque clip en reçoit un différent, au hasard${titles.length > count ? `, ${titles.length - count} ne serviront pas` : ''}.`
+              : `${titles.length} titre(s) pour ${count} clip(s) : ${value.repeatTitles ? 'les titres sont réutilisés.' : `les ${count - titles.length} derniers clips gardent leur titre.`}`}
+        </p>
+        {titles.length > 0 && titles.length < count && (
+          <label className="mt-1 flex items-center gap-2 text-[11px] text-zinc-700">
+            <input type="checkbox" checked={value.repeatTitles} onChange={(e) => onChange({ repeatTitles: e.target.checked })} />
+            Réutiliser les titres pour que tous les clips en aient un
+          </label>
+        )}
+      </div>
+      <div>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label className="text-xs font-medium text-zinc-600" htmlFor="yt-common-description">
+            Description commune
+          </label>
+          {mode('replaceDescription', 'Description commune')}
+        </div>
+        <textarea
+          id="yt-common-description"
+          className="input min-h-[80px] w-full text-xs"
+          dir="auto"
+          maxLength={DESCRIPTION_MAX}
+          value={value.description}
+          onChange={(e) => onChange({ description: e.target.value })}
+          placeholder="Texte, liens, hashtags… appliqués à toutes les vidéos"
+        />
+        <p className="mt-1 text-[11px] text-zinc-500">
+          {value.replaceDescription ? 'Remplace toute la description de chaque clip, hashtags compris.' : 'S’ajoute à la description de chaque clip, avant ses hashtags.'}
+        </p>
+      </div>
+      <div>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label className="text-xs font-medium text-zinc-600" htmlFor="yt-common-tags">
+            Mots-clés (tags), séparés par des virgules
+          </label>
+          {mode('replaceTags', 'Mots-clés communs')}
+        </div>
+        <textarea
+          id="yt-common-tags"
+          className="input min-h-[52px] w-full text-xs"
+          dir="auto"
+          value={value.tags}
+          onChange={(e) => onChange({ tags: e.target.value })}
+          placeholder="maroc, humour marocain, recette facile"
+        />
+        <p className={cn('mt-1 text-[11px]', dropped ? 'text-rose-600' : 'text-zinc-500')}>
+          {tags.length} mot{tags.length > 1 ? 's' : ''}-clé{tags.length > 1 ? 's' : ''} · {length}/{TAGS_MAX} caractères.{' '}
+          {dropped
+            ? `Limite YouTube dépassée : les ${dropped} dernier(s) ne seront pas envoyés.`
+            : value.replaceTags
+              ? 'Remplacent ceux de chaque clip.'
+              : 'S’ajoutent à ceux de chaque clip.'}
+        </p>
+      </div>
+    </section>
   )
 }
 

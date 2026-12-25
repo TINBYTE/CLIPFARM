@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clapperboard, ChevronLeft, ChevronRight, Download, Film, Folder as FolderIcon, Loader2, Paintbrush } from 'lucide-react'
+import { CheckCheck, Clapperboard, ChevronLeft, ChevronRight, Download, Film, Folder as FolderIcon, Loader2, Paintbrush } from 'lucide-react'
 import client from '../api/client'
 import { folderClipsZipUrl } from '../api/folders'
 import { fetchVideos } from '../api/videos'
@@ -129,6 +129,31 @@ export default function Clips() {
     onError: (error) => notify(error.response?.data?.error || 'Suppression impossible.', 'error'),
   })
 
+  // Tout ce que montre la page, toutes pages et sous-dossiers compris -> sélection.
+  const selectAllMutation = useMutation({
+    mutationFn: () =>
+      client
+        .get('/videos/clips/', { params: { ids_only: 1, deep: 1, state: state || undefined, video: videoId || undefined, folder: flat ? undefined : folderId || undefined } })
+        .then((r) => r.data),
+    onSuccess: ({ ids, total: found }) => {
+      selection.start()
+      selection.add(ids)
+      if (found > ids.length) notify(`Les ${ids.length} premiers clips sur ${found} sont sélectionnés.`, 'info')
+    },
+    onError: () => notify('Impossible de sélectionner tous les clips.', 'error'),
+  })
+  const selectAllButton = shownTotal > 0 && (
+    <button
+      className="action-button-secondary btn-sm"
+      onClick={() => selectAllMutation.mutate()}
+      disabled={selectAllMutation.isPending}
+      title={`Sélectionner les clips de toutes les pages${children.length ? ' et des sous-dossiers' : ''}, avec le filtre actuel`}
+    >
+      {selectAllMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <CheckCheck size={14} />}
+      {!flat && current ? 'Tout le dossier' : 'Tout sélectionner'} ({shownTotal})
+    </button>
+  )
+
   // Tous les clips affichés (toutes les pages) -> éditeur en lot.
   const editAllMutation = useMutation({
     mutationFn: () =>
@@ -177,7 +202,7 @@ export default function Clips() {
             onClick={() => {
               selection.start()
               if (state !== 'to_deploy') setFilter('state', 'to_deploy')
-              notify('Coche les clips à envoyer, puis « Déployer sur YouTube » en bas.', 'info')
+              notify('Coche des clips ou prends-les tous d’un coup, puis « Déployer sur YouTube » en bas.', 'info')
             }}
             title="Choisir des clips prêts et les envoyer sur YouTube"
           >
@@ -224,6 +249,7 @@ export default function Clips() {
               </button>
             ))}
           </div>
+        {selectAllButton}
       </div>
 
       {clipsQuery.isError && <ErrorState error={clipsQuery.error} onRetry={clipsQuery.refetch} />}
@@ -289,7 +315,7 @@ export default function Clips() {
         />
       )}
 
-      <SelectionBar selection={selection} pageIds={clips.map((c) => c.id)}>
+      <SelectionBar selection={selection} pageIds={clips.map((c) => c.id)} helpers={selectAllButton}>
         <ClipBulkActions selection={selection} notify={notify} onDone={invalidate} />
       </SelectionBar>
 

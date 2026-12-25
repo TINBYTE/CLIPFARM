@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..deletion import MediaInUse, delete_clip_file, delete_each, delete_many
-from ..models import Clip, ClipLot, Video
+from ..models import Clip, ClipLot, Folder, Video
 from ..serializers import ClipDetailSerializer, ClipSerializer, ClipUpdateSerializer
 from ..tasks import (
     _clip_speed,
@@ -78,7 +78,11 @@ class ClipListView(generics.ListAPIView):
         if folder == 'root':
             qs = qs.filter(video__folder__isnull=True)
         elif folder and folder.isdigit():
-            qs = qs.filter(video__folder_id=int(folder))  # clips des vidéos rangées directement ici
+            if self.request.query_params.get('deep'):  # sous-dossiers compris
+                node = Folder.objects.filter(pk=int(folder)).first()
+                qs = qs.filter(video__folder_id__in=node.descendant_ids()) if node else qs.none()
+            else:
+                qs = qs.filter(video__folder_id=int(folder))  # clips des vidéos rangées directement ici
         return filter_clip_state(qs, self.request.query_params.get('state'))
 
     def _ids(self):
@@ -94,9 +98,10 @@ class ClipListView(generics.ListAPIView):
 
     def list(self, request, *args, **kwargs):
         if request.query_params.get('ids_only'):
-            # Tous les id des clips filtrés (toutes pages) : édition en lot depuis la bibliothèque.
-            ids = list(self.filter_queryset(self.get_queryset()).order_by('video__created_at', 'moment__rank', 'pk').values_list('pk', flat=True)[:500])
-            return Response({'ids': ids})
+            # Tous les id des clips filtrés (toutes pages) : édition en lot, « Tout le dossier ».
+            qs = self.filter_queryset(self.get_queryset())
+            ids = list(qs.order_by('video__created_at', 'moment__rank', 'pk').values_list('pk', flat=True)[:500])
+            return Response({'ids': ids, 'total': qs.count()})
         response = super().list(request, *args, **kwargs)
         if self._ids() is not None:
             response.data = {'count': len(response.data), 'results': response.data}

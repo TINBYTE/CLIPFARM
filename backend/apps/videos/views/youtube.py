@@ -14,7 +14,7 @@ from rest_framework.views import APIView
 from .. import youtube_publish as yt
 from ..models import Clip, YouTubeUpload
 
-MAX_CLIPS = 100
+MAX_CLIPS = 100  # par lot ; c'est aussi le quota d'envois par jour accordé par défaut par YouTube
 LOCAL_HOSTS = {'localhost', '127.0.0.1', '[::1]', '::1'}
 
 
@@ -101,7 +101,7 @@ class YouTubePreviewView(APIView):
 
 @method_decorator(csrf_exempt, name='dispatch')
 class YouTubeDeployView(APIView):
-    """POST {ids, start, interval_hours, schedule, category_id, made_for_kids, overrides: {id: {title, description}}}."""
+    """POST {ids, start, interval_hours, schedule, category_id, made_for_kids, overrides: {id: {title, description, tags: []}}}."""
 
     def post(self, request):
         data = request.data

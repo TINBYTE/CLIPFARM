@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import random
+import re
 import secrets as pysecrets
 import socket
 import threading
@@ -38,8 +39,11 @@ SCOPES = [
 ]
 DEFAULT_REDIRECT_URI = 'http://localhost:8000/api/videos/youtube/oauth/callback/'
 TITLE_MAX = 100
-DESCRIPTION_MAX = 4900  # limite YouTube : 5000 octets
-TAGS_MAX = 450  # limite YouTube : 500 caractères au total
+DESCRIPTION_MAX = 4900  # limite YouTube : 5000 caractères
+# Limite YouTube pour l'ensemble des tags, séparateurs compris ; un tag avec espace compte 2 de plus.
+# Même calcul dans frontend/src/lib/youtubeFields.js.
+TAGS_MAX = 500
+TAG_MAX = 100
 HASHTAGS_IN_DESCRIPTION = 15
 CHUNK_SIZE = 8 * 1024 * 1024
 RETRIABLE_STATUS = {500, 502, 503, 504}
@@ -203,21 +207,36 @@ def _hashtags(clip):
     return out
 
 
+def clean_tags(tags):
+    """Mots-clés prêts pour snippet.tags : sans « # » ni doublon, dans la limite de longueur de YouTube."""
+    kept, seen, total = [], set(), 0
+    for raw in tags or []:
+        tag = ' '.join(re.sub(r'[<>",]', ' ', str(raw)).split()).lstrip('#').strip()
+        if len(tag) > TAG_MAX or tag.lower() in seen or (len(tag) < 2 and tag.isascii()):
+            continue  # YouTube les ignorerait
+        cost = len(tag) + (2 if ' ' in tag else 0) + (1 if kept else 0)
+        if total + cost > TAGS_MAX:
+            break
+        seen.add(tag.lower())
+        kept.append(tag)
+        total += cost
+    return kept
+
+
 def clip_metadata(clip):
-    """Titre, description et tags proposés pour un clip (modifiables avant l'envoi)."""
+    """Titre, description (texte puis hashtags) et tags proposés pour un clip (modifiables avant l'envoi)."""
     title = ' '.join(_clean(clip.ai_title or clip.video.title or f'Clip {clip.pk}').split())[:TITLE_MAX].strip()
     tags = _hashtags(clip)
     hashtag_line = ' '.join(f'#{h}' for h in tags[:HASHTAGS_IN_DESCRIPTION])
     body = _clean(clip.ai_description)
     description = '\n\n'.join(p for p in (body, hashtag_line) if p)[:DESCRIPTION_MAX]
-    kept, total = [], 0
-    for tag in tags:
-        cost = len(tag) + (2 if ' ' in tag else 0) + (1 if kept else 0)
-        if total + cost > TAGS_MAX:
-            break
-        kept.append(tag)
-        total += cost
-    return {'title': title or f'Clip {clip.pk}', 'description': description, 'tags': kept}
+    return {
+        'title': title or f'Clip {clip.pk}',
+        'description': description,
+        'body': body,
+        'hashtags': hashtag_line,
+        'tags': clean_tags(tags),
+    }
 
 
 def clip_file(clip):
@@ -250,7 +269,7 @@ def create_batch(clips, *, start, interval_hours, schedule, category_id, made_fo
             position=position,
             title=title,
             description=description,
-            tags=meta['tags'],
+            tags=clean_tags(custom['tags']) if isinstance(custom.get('tags'), list) else meta['tags'],
             category_id=str(category_id),
             privacy='private',
             made_for_kids=made_for_kids,
